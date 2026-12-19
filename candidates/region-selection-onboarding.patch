@@ -1,0 +1,396 @@
+diff --git a/app/src/main/java/ru/dikora/app/DikoraApp.kt b/app/src/main/java/ru/dikora/app/DikoraApp.kt
+index e073acf..c3f8495 100644
+--- a/app/src/main/java/ru/dikora/app/DikoraApp.kt
++++ b/app/src/main/java/ru/dikora/app/DikoraApp.kt
+@@ -262,6 +262,7 @@ fun DikoraApp() {
+     var darkTheme by remember { mutableStateOf(store.isDarkTheme) }
+     var showSplash by rememberSaveable { mutableStateOf(true) }
+     var welcomeDone by remember { mutableStateOf(store.hasCompletedWelcome) }
++    var homeRegionId by remember { mutableStateOf(store.homeRegionId) }
+     var welcomeSaveProblem by rememberSaveable { mutableStateOf<String?>(null) }
+     val settingsScope = rememberCoroutineScope()
+     var settingsWriting by remember { mutableStateOf(false) }
+@@ -273,6 +274,20 @@ fun DikoraApp() {
+         }
+         Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
+     }
++    val chooseHomeRegion: (String?) -> Unit = { requested ->
++        if (!settingsWriting && requested != homeRegionId) {
++            settingsWriting = true
++            settingsScope.launch {
++                try {
++                    val result = withContext(Dispatchers.IO) { store.saveHomeRegion(requested) }
++                    if (result == PreferenceWriteResult.CONFIRMED) homeRegionId = requested
++                    else showSettingFailure(result)
++                } finally {
++                    settingsWriting = false
++                }
++            }
++        }
++    }
+     var selectedTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+     var tabHistory by rememberSaveable(stateSaver = listSaver<List<String>, String>(save = { it }, restore = { it.toList() })) { mutableStateOf(emptyList<String>()) }
+     var collectionCreateRetry by remember { mutableStateOf<KnowledgeCollectionCreateRetry?>(null) }
+@@ -309,7 +324,10 @@ fun DikoraApp() {
+         }
+         when {
+             showSplash -> SplashScreen()
+-            !welcomeDone -> WelcomeScreen(saving = settingsWriting, saveProblem = welcomeSaveProblem) {
++            !welcomeDone -> WelcomeScreen(saving = settingsWriting, saveProblem = welcomeSaveProblem,
++                regionField = {
++                    ru.dikora.app.ui.screens.HomeRegionField(homeRegionId, !settingsWriting, chooseHomeRegion, onboarding = true)
++                }) {
+                 if (!settingsWriting) {
+                     settingsWriting = true
+                     welcomeSaveProblem = null
+@@ -388,6 +406,9 @@ fun DikoraApp() {
+                 safetyRepository = safetyRepository,
+                 safetyReminderScheduler = safetyReminderScheduler,
+                 darkTheme = darkTheme,
++                regionField = {
++                    ru.dikora.app.ui.screens.HomeRegionField(homeRegionId, !settingsWriting, chooseHomeRegion)
++                },
+                 onDarkThemeChange = { requested ->
+                     if (!settingsWriting) {
+                         settingsWriting = true
+@@ -428,7 +449,7 @@ private fun SplashScreen() {
+ }
+ 
+ @Composable
+-private fun WelcomeScreen(saving: Boolean, saveProblem: String?, onContinue: () -> Unit) {
++private fun WelcomeScreen(saving: Boolean, saveProblem: String?, regionField: @Composable () -> Unit, onContinue: () -> Unit) {
+     val colors = MaterialTheme.colorScheme
+     Box(Modifier.fillMaxSize().background(colors.background)) {
+         Column(
+@@ -442,7 +463,9 @@ private fun WelcomeScreen(saving: Boolean, saveProblem: String?, onContinue: ()
+                 LogoMark(size = 42.dp)
+                 Text("DALVETER", modifier = Modifier.padding(start = 12.dp), color = colors.onBackground, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+             }
+-            Spacer(Modifier.height(30.dp))
++            Spacer(Modifier.height(12.dp))
++            regionField()
++            Spacer(Modifier.height(18.dp))
+             Surface(
+                 modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp),
+                 shape = DikoraTokens.heroRadius,
+@@ -532,6 +555,7 @@ private fun MainShell(
+     safetyRepository: SafetyRepository,
+     safetyReminderScheduler: SafetyReminderScheduler,
+     darkTheme: Boolean,
++    regionField: @Composable () -> Unit,
+     onDarkThemeChange: (Boolean) -> Unit
+ ) {
+     val context = LocalContext.current
+@@ -1790,7 +1814,8 @@ private fun MainShell(
+                     },
+                     onOpenControlCenter = ::openControlCenter,
+                     onOpenOfflineCenter = ::openOfflineCenter,
+-                    onOpenBackupCenter = { showBackupCenter = true }
++                    onOpenBackupCenter = { showBackupCenter = true },
++                    regionField = regionField,
+                 )
+             }
+         }
+diff --git a/app/src/main/java/ru/dikora/app/data/LocalStore.kt b/app/src/main/java/ru/dikora/app/data/LocalStore.kt
+index fa0a221..481feaf 100644
+--- a/app/src/main/java/ru/dikora/app/data/LocalStore.kt
++++ b/app/src/main/java/ru/dikora/app/data/LocalStore.kt
+@@ -4,6 +4,7 @@ import android.content.Context
+ import android.content.SharedPreferences
+ import ru.dikora.app.data.backup.withRestoreDocumentWrite
+ import ru.dikora.app.data.backup.guardBackupJson
++import ru.dikora.app.data.profile.HomeRegionCatalog
+ import org.json.JSONArray
+ import org.json.JSONObject
+ import java.util.UUID
+@@ -22,6 +23,22 @@ class LocalStore internal constructor(private val preferences: SharedPreferences
+         get() = readBoolean(KEY_WELCOME)
+         set(value) { check(saveWelcome(value) == PreferenceWriteResult.CONFIRMED) }
+ 
++    val homeRegionId: String?
++        get() = try {
++            HomeRegionCatalog.find(preferences.getString(KEY_HOME_REGION, null))?.id
++        } catch (_: ClassCastException) {
++            null
++        }
++
++    internal fun saveHomeRegion(id: String?): PreferenceWriteResult {
++        if (id != null && HomeRegionCatalog.find(id) == null) return PreferenceWriteResult.UNCERTAIN
++        return ConfirmedPreferenceWrite.save(
++            id,
++            commit = { preferences.edit().putString(KEY_HOME_REGION, it).commit() },
++            read = { preferences.getString(KEY_HOME_REGION, null) },
++        )
++    }
++
+     internal fun saveDarkTheme(value: Boolean): PreferenceWriteResult =
+         saveBoolean(KEY_DARK_THEME, value)
+ 
+@@ -156,6 +173,7 @@ class LocalStore internal constructor(private val preferences: SharedPreferences
+     private companion object {
+         val PLACE_LOCK = Any()
+         const val KEY_DARK_THEME = "dark_theme"
++        const val KEY_HOME_REGION = "home_region_id_v1"
+         const val KEY_WELCOME = "welcome_complete"
+         const val KEY_TRIPS = "journal_entries"
+         const val KEY_PLACES = "saved_places"
+diff --git a/app/src/main/java/ru/dikora/app/data/profile/HomeRegionCatalog.kt b/app/src/main/java/ru/dikora/app/data/profile/HomeRegionCatalog.kt
+new file mode 100644
+index 0000000..d870800
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/data/profile/HomeRegionCatalog.kt
+@@ -0,0 +1,116 @@
++package ru.dikora.app.data.profile
++
++import java.text.Collator
++import java.util.Locale
++
++data class HomeRegion(val id: String, val name: String)
++
++/** Names in the Article 65 register (https://minjust.gov.ru/ru/documents/8011/).
++ * This is a settings selector, not a map or assertion of internationally recognized borders.
++ * APP-* IDs are local lookup keys. Never reuse IDs. */
++object HomeRegionCatalog {
++    private val rows = """
++RU-AD|Республика Адыгея
++RU-AL|Республика Алтай
++RU-BA|Республика Башкортостан
++RU-BU|Республика Бурятия
++RU-DA|Республика Дагестан
++APP-DONETSK|Донецкая Народная Республика
++RU-IN|Республика Ингушетия
++RU-KB|Кабардино-Балкарская Республика
++RU-KL|Республика Калмыкия
++RU-KC|Карачаево-Черкесская Республика
++RU-KR|Республика Карелия
++RU-KO|Республика Коми
++APP-CRIMEA|Республика Крым
++APP-LUHANSK|Луганская Народная Республика
++RU-ME|Республика Марий Эл
++RU-MO|Республика Мордовия
++RU-SA|Республика Саха (Якутия)
++RU-SE|Республика Северная Осетия — Алания
++RU-TA|Республика Татарстан
++RU-TY|Республика Тыва
++RU-UD|Удмуртская Республика
++RU-KK|Республика Хакасия
++RU-CE|Чеченская Республика
++RU-CU|Чувашская Республика — Чувашия
++RU-ALT|Алтайский край
++RU-ZAB|Забайкальский край
++RU-KAM|Камчатский край
++RU-KDA|Краснодарский край
++RU-KYA|Красноярский край
++RU-PER|Пермский край
++RU-PRI|Приморский край
++RU-STA|Ставропольский край
++RU-KHA|Хабаровский край
++RU-AMU|Амурская область
++RU-ARK|Архангельская область
++RU-AST|Астраханская область
++RU-BEL|Белгородская область
++RU-BRY|Брянская область
++RU-VLA|Владимирская область
++RU-VGG|Волгоградская область
++RU-VLG|Вологодская область
++RU-VOR|Воронежская область
++APP-ZAPORIZHZHIA|Запорожская область
++RU-IVA|Ивановская область
++RU-IRK|Иркутская область
++RU-KGD|Калининградская область
++RU-KLU|Калужская область
++RU-KEM|Кемеровская область — Кузбасс
++RU-KIR|Кировская область
++RU-KOS|Костромская область
++RU-KGN|Курганская область
++RU-KRS|Курская область
++RU-LEN|Ленинградская область
++RU-LIP|Липецкая область
++RU-MAG|Магаданская область
++RU-MOS|Московская область
++RU-MUR|Мурманская область
++RU-NIZ|Нижегородская область
++RU-NGR|Новгородская область
++RU-NVS|Новосибирская область
++RU-OMS|Омская область
++RU-ORE|Оренбургская область
++RU-ORL|Орловская область
++RU-PNZ|Пензенская область
++RU-PSK|Псковская область
++RU-ROS|Ростовская область
++RU-RYA|Рязанская область
++RU-SAM|Самарская область
++RU-SAR|Саратовская область
++RU-SAK|Сахалинская область
++RU-SVE|Свердловская область
++RU-SMO|Смоленская область
++RU-TAM|Тамбовская область
++RU-TVE|Тверская область
++RU-TOM|Томская область
++RU-TUL|Тульская область
++RU-TYU|Тюменская область
++RU-ULY|Ульяновская область
++APP-KHERSON|Херсонская область
++RU-CHE|Челябинская область
++RU-YAR|Ярославская область
++RU-MOW|Москва
++RU-SPE|Санкт-Петербург
++APP-SEVASTOPOL|Севастополь
++RU-YEV|Еврейская автономная область
++RU-NEN|Ненецкий автономный округ
++RU-KHM|Ханты-Мансийский автономный округ — Югра
++RU-CHU|Чукотский автономный округ
++RU-YAN|Ямало-Ненецкий автономный округ
++""".trim().lineSequence().map { row -> HomeRegion(row.substringBefore('|'), row.substringAfter('|')) }.toList()
++    private val byId = rows.associateBy(HomeRegion::id)
++    private val sorted = run {
++        val collator = Collator.getInstance(Locale.forLanguageTag("ru"))
++        rows.sortedWith { a, b -> collator.compare(a.name, b.name) }
++    }
++
++    fun find(id: String?): HomeRegion? = id?.let(byId::get)
++
++    fun search(query: String): List<HomeRegion> {
++        fun normalize(text: String) = text.trim().lowercase(Locale.ROOT).replace('ё', 'е')
++        val needle = normalize(query)
++        return if (needle.isEmpty()) sorted else sorted.filter { normalize(it.name).contains(needle) }
++    }
++}
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt b/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt
+new file mode 100644
+index 0000000..b156256
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt
+@@ -0,0 +1,67 @@
++package ru.dikora.app.ui.screens
++
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.saveable.rememberSaveable
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.unit.dp
++import ru.dikora.app.data.profile.HomeRegionCatalog
++import ru.dikora.app.ui.theme.DikoraTokens
++
++@Composable
++internal fun HomeRegionField(
++    selectedId: String?, enabled: Boolean, onSelect: (String?) -> Unit, onboarding: Boolean = false,
++) {
++    var open by rememberSaveable { mutableStateOf(false) }
++    val current = HomeRegionCatalog.find(selectedId)
++    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
++        Text("Мой регион", style = MaterialTheme.typography.titleSmall)
++        OutlinedButton(onClick = { open = true }, enabled = enabled,
++            modifier = Modifier.fillMaxWidth().heightIn(min = DikoraTokens.touchTarget).testTag("home-region-picker")) {
++            Text(current?.name ?: "Выбрать регион")
++        }
++        if (onboarding) Text("Можно указать позже в профиле. Геолокация не нужна.",
++            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++    }
++    if (open) {
++        var query by rememberSaveable { mutableStateOf("") }
++        val results = remember(query) { HomeRegionCatalog.search(query) }
++        AlertDialog(onDismissRequest = { open = false }, title = { Text("Выберите свой регион") },
++            text = {
++                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
++                    OutlinedTextField(query, { query = it.take(80) }, label = { Text("Поиск региона") },
++                        singleLine = true, modifier = Modifier.fillMaxWidth())
++                    if (results.isEmpty()) Text("Регионы не найдены")
++                    else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
++                        items(results, key = { it.id }) { region ->
++                            TextButton(onClick = { open = false; onSelect(region.id) }, enabled = enabled,
++                                modifier = Modifier.fillMaxWidth().heightIn(min = DikoraTokens.touchTarget).testTag("home-region-${region.id}")) {
++                                Text(if (region.id == selectedId) "${region.name} · выбран" else region.name, Modifier.fillMaxWidth())
++                            }
++                        }
++                    }
++                }
++            },
++            dismissButton = {
++                if (current != null) TextButton(onClick = { open = false; onSelect(null) }, enabled = enabled) {
++                    Text("Не указывать регион")
++                }
++            }, confirmButton = { TextButton(onClick = { open = false }) { Text("Закрыть") } })
++    }
++}
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt b/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
+index 291113d..bd606ce 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
+@@ -2203,7 +2203,8 @@ fun ProfileScreen(
+     onOpenCommunity: () -> Unit,
+     onOpenControlCenter: () -> Unit,
+     onOpenOfflineCenter: () -> Unit,
+-    onOpenBackupCenter: () -> Unit
++    onOpenBackupCenter: () -> Unit,
++    regionField: @Composable () -> Unit = {},
+ ) {
+     var showDataNotice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+     var showLicenses by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+@@ -2230,6 +2231,8 @@ fun ProfileScreen(
+             SectionHeading("Личный кабинет")
+             FeatureRow("Мой профиль", "Имя, фото, интересы и видимость", Icons.Rounded.Person, onOpenCommunity)
+ 
++            regionField()
++
+             SectionHeading("Внешний вид")
+             DikoraCard {
+                 Row(
+diff --git a/app/src/test/java/ru/dikora/app/data/HomeRegionSettingTest.kt b/app/src/test/java/ru/dikora/app/data/HomeRegionSettingTest.kt
+new file mode 100644
+index 0000000..730936a
+--- /dev/null
++++ b/app/src/test/java/ru/dikora/app/data/HomeRegionSettingTest.kt
+@@ -0,0 +1,36 @@
++package ru.dikora.app.data
++
++import android.content.Context
++import androidx.test.core.app.ApplicationProvider
++import org.junit.Assert.*
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import ru.dikora.app.data.profile.HomeRegionCatalog
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34])
++class HomeRegionSettingTest {
++    @Test fun regionIsExplicitAndCanBeChangedOrCleared() {
++        val prefs = ApplicationProvider.getApplicationContext<Context>()
++            .getSharedPreferences("home-region-setting-test", Context.MODE_PRIVATE)
++        check(prefs.edit().clear().commit())
++        val store = LocalStore(prefs)
++        val all = HomeRegionCatalog.search("")
++        assertEquals(89, all.size)
++        assertEquals(89, all.map { it.id }.toSet().size)
++        assertEquals(setOf("RU-MOW", "RU-MOS"), HomeRegionCatalog.search("МосК").map { it.id }.toSet())
++        assertNull(store.homeRegionId)
++        assertFalse(store.hasCompletedWelcome)
++        assertEquals(PreferenceWriteResult.CONFIRMED, store.saveHomeRegion("RU-CHU"))
++        assertEquals("RU-CHU", LocalStore(prefs).homeRegionId)
++        assertFalse(store.hasCompletedWelcome)
++        assertEquals(PreferenceWriteResult.UNCERTAIN, store.saveHomeRegion("невалидный-id"))
++        assertEquals("RU-CHU", LocalStore(prefs).homeRegionId)
++        assertEquals(PreferenceWriteResult.CONFIRMED, store.saveHomeRegion("RU-KAM"))
++        assertEquals("RU-KAM", LocalStore(prefs).homeRegionId)
++        assertEquals(PreferenceWriteResult.CONFIRMED, store.saveHomeRegion(null))
++        assertNull(LocalStore(prefs).homeRegionId)
++    }
++}
