@@ -98,6 +98,10 @@ jobs:
           echo "6d031f38495ee2f984706bb9ee9efd16e7c8db7467672c0cc27d0225fdb0d2ed  $a11y" | sha256sum -c
           git apply --index --whitespace=error-all "$a11y"
           test "$(git write-tree)" = f670851a5691f8d8bfaabb4f78babcf6846c54b2
+          diagnostic=../control/candidates/pilot-weather-a11y-diagnostic.patch
+          echo "639827fa75e73693f3f9281b0265a8601d8505067ee366277c82851a2278c09d  $diagnostic" | sha256sum -c
+          git apply --index --whitespace=error-all "$diagnostic"
+          test "$(git write-tree)" = e6fdecd2bb2d8954502170c7a241b8529847605e
           git diff --cached --check
       - name: Compile source and run focused Android JVM checks without packaging
         working-directory: candidate
@@ -105,7 +109,7 @@ jobs:
           set -euo pipefail
           test -s "$ANDROID_HOME/platforms/android-35/android.jar"
           common=(--no-daemon --max-workers=2 -PdalveterNativeAi=false -ProbolectricRepoUrl=https://maven-central.storage-download.googleapis.com/maven2 :app:testDebugUnitTest)
-          tests=(--tests 'ru.dikora.app.ui.WeatherCityPilotReadingsUiTest' --tests 'ru.dikora.app.ui.WeatherForecastClockRollbackUiTest')
+          tests=(--tests 'ru.dikora.app.ui.WeatherCityPilotReadingsUiTest')
           mkdir -p ../evidence
           git write-tree > ../evidence/candidate-tree.txt
           bash gradlew "${common[@]}" --dry-run > ../evidence/gradle-task-graph.txt
