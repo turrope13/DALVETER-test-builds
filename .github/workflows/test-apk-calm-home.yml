@@ -1,9 +1,6 @@
 name: DALVETER calm home and expanded encyclopedia
 on:
-  workflow_run:
-    workflows: ['DALVETER integrated map, weather and assistant pilot']
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -12,7 +9,7 @@ concurrency:
 
 jobs:
   native-debug-prototype:
-    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == 'bdeb4229f9231cdfd1730ff250e854b755c14e5a'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
