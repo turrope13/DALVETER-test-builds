@@ -185,11 +185,20 @@ def run(args):
     def launch():
         require("Status: ok" in sh("am","start","-W","-n",PKG+"/ru.dikora.app.MainActivity",timeout=30),"could not open pilot app")
     def offline():
-        ok=(sh("settings","get","global","airplane_mode_on")=="1"
-            and sh("settings","get","global","wifi_on")=="0"
-            and bool(re.search(r"^\s*Active default network:\s*(none|null)\s*$",
-                               sh("dumpsys","connectivity",timeout=22),re.M|re.I)))
-        require(ok,"no demonstrably offline active-default network; configure the disposable AVD before running")
+        for _ in range(10):
+            airplane = sh("settings","get","global","airplane_mode_on")
+            wifi = sh("settings","get","global","wifi_on")
+            connectivity = sh("dumpsys","connectivity",timeout=22)
+            # Android 35 emits either an explicit empty default or the standalone no-default line.
+            statuses = re.findall(r"^\s*Active default network:\s*([^\r\n]+)$", connectivity,re.M|re.I)
+            explicit_none = len(statuses)==1 and statuses[0].strip().lower() in {"none","null"}
+            no_default = not statuses and bool(re.search(r"^\s*No active default network\.?\s*$",connectivity,re.M|re.I))
+            if airplane=="1" and wifi=="0" and (explicit_none or no_default):
+                with (args.out/"offline.txt").open("a",encoding="utf-8") as receipt:
+                    receipt.write("airplane=1 wifi=0 default=absent\n")
+                return
+            time.sleep(2)
+        raise AssertionError(f"offline setup not established: airplane={airplane!r} wifi={wifi!r} default_status={statuses!r}")
     def unicode(query):
         p=sh("am instrument -w -e query "+shlex.quote(query)+" ru.dalveter.probe/.SearchInput",timeout=30)
         require("UNICODE_QUERY_SET" in p and "INSTRUMENTATION_CODE: -1" in p,"Unicode helper did not input query")
