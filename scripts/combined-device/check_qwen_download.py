@@ -30,9 +30,14 @@ def run(serial,pkg,out):
         raise RuntimeError("Only the designated disposable AVD and debug app are allowed")
     out.mkdir(parents=True,exist_ok=False)
     stage="starting"
+    pid=None
+    after_tap=False
     def adb(*args,timeout=22):
         return subprocess.check_output(["adb","-s",serial,*args],timeout=timeout,stderr=subprocess.STDOUT).decode("utf-8").strip()
     def sh(*args,timeout=22): return adb("shell",*args,timeout=timeout)
+    def process_id():
+        try: return sh("pidof",pkg)
+        except subprocess.CalledProcessError: return ""
     def ui():
         dst="/data/local/tmp/dv-model-probe.xml"
         sh("uiautomator","dump",dst)
@@ -84,10 +89,30 @@ def run(serial,pkg,out):
         stage="wifi-only UI action"
         if sh("settings","get","global","wifi_on")!="1":
             raise AssertionError("Arguably metered fallback was not authorized")
+        pid=process_id()
+        if not re.fullmatch(r"\d+",pid): raise AssertionError("App PID missing before install tap")
+        stage="install tap"
         get_install_button("Установить Qwen (491 МБ)")
-        sh("input","swipe","535","920","535","1290","360")
+        after_tap=True
         stage="waiting for verified candidate"
-        t=poll(lambda x:x if shown(x,READY) else None,420,"App did not confirm a verified download")
+        frame=0
+        def capture(root):
+            nonlocal frame
+            if frame<3:
+                (out/f"after-tap-{frame}.xml").write_bytes(ET.tostring(root,encoding="utf-8"))
+            frame+=1
+            if process_id()!=pid:
+                raise AssertionError("App process exited or restarted after install tap")
+            from_app=[n for n in root.iter("node") if n.get("package")==pkg]
+            if not from_app:
+                raise AssertionError("App lost foreground after install tap")
+            if shown(root,READY): return root
+            for n in from_app:
+                msg=n.get("text","")
+                if msg.startswith(("Не удалось загрузить","Загрузка доступна только","Эта сборка не поддерживает","Устройство не подключено")):
+                    raise AssertionError("App reported a download precondition or error; see UI evidence")
+            return None
+        t=poll(capture,420,"App did not confirm a verified download")
         (out/"installed.xml").write_bytes(ET.tostring(t,encoding="utf-8"))
         stage="file integrity"
         size=sh("run-as",pkg,"stat","-c","%s",MODEL)
@@ -98,6 +123,16 @@ def run(serial,pkg,out):
         (out/"result.txt").write_text("FAIL_STAGE: "+stage+"\n")
         try: (out/"last-ui.xml").write_bytes(ET.tostring(ui(),encoding="utf-8"))
         except (subprocess.SubprocessError,ET.ParseError): pass
+        if after_tap:
+            (out/"process.txt").write_text(f"initial_pid={pid}\nfinal_pid={process_id()}\n")
+            if pid:
+                try:
+                    crash=sh("logcat","-b","crash","-d",f"--pid={pid}","-t","180",timeout=8)
+                    # Disposable guest app only; include AndroidRuntime records, not network logs.
+                    rows=[line for line in crash.splitlines() if "AndroidRuntime" in line]
+                    (out/"app-crash.txt").write_text("\n".join(rows[-120:])+"\n")
+                except subprocess.SubprocessError:
+                    pass
         raise
 
 if __name__=="__main__":
