@@ -184,25 +184,7 @@ jobs:
         timeout-minutes: 9
         run: |
           set -euo pipefail
-          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
-          bt="$ANDROID_HOME/build-tools/35.0.0"
           p="$RUNNER_TEMP/dv-acceptance"
-          dir="$(mktemp -d)"
-          cd "$dir"
-          mkdir -p classes dex
-          cp "$p/SearchInput.java" .
-          cp "$p/SearchInput-manifest.xml" AndroidManifest.xml
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$sdk" -d classes SearchInput.java
-          jar cf probe.jar -C classes .
-          "$bt/d8" --lib "$sdk" --min-api 26 --output dex probe.jar
-          "$bt/aapt" package -f -M AndroidManifest.xml -I "$sdk" -F probe-unsigned.apk
-          zip -q -j probe-unsigned.apk dex/classes.dex
-          "$bt/zipalign" 4 probe-unsigned.apk probe-aligned.apk
-          keytool -genkeypair -keystore probe-signing.p12 -storetype PKCS12 -storepass test-only-probe -keypass test-only-probe -alias probe -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Isolated CI probe'
-          "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
-          "$bt/apksigner" verify probe.apk
-          adb install probe.apk
-          cd "$GITHUB_WORKSPACE"
           timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region
       - name: Download Qwen from the same app by explicit Wi-Fi-only action
         timeout-minutes: 12
