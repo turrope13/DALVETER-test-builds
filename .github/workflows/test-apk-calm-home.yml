@@ -1,0 +1,128 @@
+name: DALVETER calm home and expanded encyclopedia
+on:
+  workflow_run:
+    workflows: ['DALVETER integrated map, weather and assistant pilot']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: dalveter-calm-home
+  cancel-in-progress: false
+
+jobs:
+  native-debug-prototype:
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == 'bdeb4229f9231cdfd1730ff250e854b755c14e5a'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SOURCE_SHA: '9e49c54cab6221153333bf6e62e6b834afd32909'
+      SOURCE_TREE: '0d4f95119f9e9daf6afae99a9005a82259073f97'
+      DALVETER_CI_MAVEN_MIRROR: '1'
+    steps:
+      - name: Fetch candidate patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: control
+          persist-credentials: false
+      - name: Fetch exact public source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: turrope13/DALVETER
+          ref: 9e49c54cab6221153333bf6e62e6b834afd32909
+          path: candidate
+          persist-credentials: false
+      - name: Prepare side-by-side installation
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text(encoding="utf-8")
+          marker = '    namespace = "ru.dikora.app"\n'
+          assert text.count(marker) == 1
+          replacement = marker + '    buildTypes { getByName("debug") { applicationIdSuffix = ".weatherpilot" } }\n'
+          p.write_text(text.replace(marker, replacement, 1), encoding="utf-8")
+          PY
+          test "$(git diff --name-only)" = "app/build.gradle.kts"
+          patch=../control/candidates/usability-weatherpilot-combined-9e49.patch
+          echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 973bfa04fdc023965fb03fba4eee52c789ce3d86
+          supplement=../control/candidates/quiet-home-trail-icons-birds.patch
+          echo "6ef936c0851df06838b82340df60414e61c696a6c7d9f6d00bc4cc0002d7eadc  $supplement" | sha256sum -c
+          git apply --index --whitespace=error-all "$supplement"
+          test "$(git write-tree)" = ced975b2b03b703da455ff26d6aba2ff312c1f2f
+          git diff --check && git diff --cached --check
+      - name: Build with Android SDK 35
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          java -version
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if ! test -s "$ANDROID_HOME/platforms/android-35/android.jar"; then
+            "$manager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35'
+          fi
+          if ! test -x "$ANDROID_HOME/build-tools/35.0.0/apksigner"; then
+            "$manager" --sdk_root="$ANDROID_HOME" --install 'build-tools;35.0.0'
+          fi
+          if ! test -s "$ANDROID_HOME/ndk/26.3.11579264/source.properties"; then
+            "$manager" --sdk_root="$ANDROID_HOME" --install 'ndk;26.3.11579264'
+          fi
+          if ! test -x "$ANDROID_HOME/cmake/3.22.1/bin/cmake"; then
+            "$manager" --sdk_root="$ANDROID_HOME" --install 'cmake;3.22.1'
+          fi
+          grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*26[.]3[.]11579264[[:space:]]*$' "$ANDROID_HOME/ndk/26.3.11579264/source.properties"
+          bash scripts/ci/provision-llama-source.sh
+          mkdir -p "$RUNNER_TEMP/prototype"
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.DalveterLaunchTest.homeMenuOpensOnTapAndBackReturnsToHome' :app:assembleDebug
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree as E
+          expected = {'homeMenuOpensOnTapAndBackReturnsToHome'}
+          cases = [t for p in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml') for t in E.parse(p).getroot().findall('testcase')]
+          assert {c.attrib['name'].split('[')[0] for c in cases} == expected, [c.attrib['name'] for c in cases]
+          assert len(cases) == len(expected) and not any(len(c) for c in cases)
+          Path(os.environ['RUNNER_TEMP'], 'prototype', 'focused-tests.txt').write_text('\n'.join(sorted(expected))+'\n')
+          PY
+      - name: Verify APK signature, ID and alignment
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -s "$apk"
+          dest="$RUNNER_TEMP/prototype"
+          mkdir -p "$dest"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$dest/signature.txt"
+          grep -F 'CN=Android Debug' "$dest/signature.txt"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          unzip -q "$apk" 'lib/arm64-v8a/libdikora_llama_jni.so' -d "$scratch"
+          bash scripts/check-native-jni.sh "$scratch" | tee "$dest/native-jni.txt"
+          sha256sum "$scratch/lib/arm64-v8a/libdikora_llama_jni.so" | cut -d' ' -f1 > "$dest/native-jni.sha256"
+          python3 -c 'from zipfile import ZipFile; import sys; assert not any(n.lower().endswith(".gguf") for n in ZipFile(sys.argv[1]).namelist())' "$apk"
+          "$tools/aapt" dump badging "$apk" > "$dest/badging.txt"
+          grep -F "package: name='ru.dikora.app.weatherpilot'" "$dest/badging.txt"
+          grep -F "sdkVersion:'26'" "$dest/badging.txt"
+          grep -Fx 'application-debuggable' "$dest/badging.txt"
+          cp "$apk" "$dest/DALVETER-calm-home-9e49c54-debug.apk"
+          git diff -- app/build.gradle.kts > "$dest/acceptance-application-id.patch"
+          printf 'source=%s\nbase_tree=%s\ncandidate_tree=%s\nnative_ai=true\nmodel_bundled=false\nabi=arm64-v8a\nrelease=false\n' "$SOURCE_SHA" "$SOURCE_TREE" "$(git write-tree)" > "$dest/build.txt"
+          (cd "$dest"; sha256sum DALVETER-calm-home-9e49c54-debug.apk > SHA256SUMS.txt)
+      - name: Upload signed debug prototype
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DALVETER-calm-home-9e49c54-debug
+          path: ${{ runner.temp }}/prototype/
+          retention-days: 1
+          if-no-files-found: error
