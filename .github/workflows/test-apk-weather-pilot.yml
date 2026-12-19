@@ -51,10 +51,10 @@ jobs:
           p.write_text(text.replace(marker, replacement, 1), encoding="utf-8")
           PY
           test "$(git diff --name-only)" = "app/build.gradle.kts"
-          patch=../control/candidates/usability-weatherpilot-9e49.patch
-          echo "c7a03ae31beb87f221c36292dcfed10ce3a4da7137aaf71bdeee30060fb8f9fa  $patch" | sha256sum -c
+          patch=../control/candidates/usability-weatherpilot-combined-9e49.patch
+          echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
           git apply --index --whitespace=error-all "$patch"
-          test "$(git write-tree)" = f440b178f07ce1cb8f724cfc7aca1569683bd2a3
+          test "$(git write-tree)" = 973bfa04fdc023965fb03fba4eee52c789ce3d86
           git diff --check && git diff --cached --check
       - name: Probe MET forecast once using public city center
         run: |
@@ -98,12 +98,12 @@ jobs:
           fi
           grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*26[.]3[.]11579264[[:space:]]*$' "$ANDROID_HOME/ndk/26.3.11579264/source.properties"
           bash scripts/ci/provision-llama-source.sh
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.DalveterLaunchTest.allDestinationsAndBackStack' --tests 'ru.dikora.app.data.ai.AiIntelligenceCoreTest.explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries' :app:assembleDebug
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.DalveterLaunchTest.allDestinationsAndBackStack' --tests 'ru.dikora.app.data.ai.AiIntelligenceCoreTest.explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries' --tests 'ru.dikora.app.ui.StarterBasemapOverviewUiTest.firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn' :app:assembleDebug
           python3 - <<'PY'
           import os
           from pathlib import Path
           from xml.etree import ElementTree as E
-          expected = {'allDestinationsAndBackStack', 'explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries'}
+          expected = {'allDestinationsAndBackStack', 'explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries', 'firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn'}
           cases = [t for p in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml') for t in E.parse(p).getroot().findall('testcase')]
           assert {c.attrib['name'].split('[')[0] for c in cases} == expected, [c.attrib['name'] for c in cases]
           assert len(cases) == len(expected) and not any(len(c) for c in cases)
