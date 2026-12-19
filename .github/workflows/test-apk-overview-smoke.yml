@@ -1,9 +1,8 @@
 name: Verify bundled offline map on Android 35
 on:
-  workflow_run:
-    workflows: ['DALVETER offline overview prototype']
-    types: [completed]
-    branches: [main]
+  push:
+    paths: ['.github/workflows/test-apk-overview-smoke.yml']
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -13,7 +12,7 @@ concurrency:
 
 jobs:
   android-35:
-    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == '7948cb99e6bdb4510fbb52882c02117161e1e67c'
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -31,7 +30,7 @@ jobs:
           set -euo pipefail
           mkdir -p evidence apk
           gh run download 50483673454 -R turrope13/DALVETER-test-builds -n DALVETER-offline-overview-9e49c54-debug -D apk
-          (cd apk; sha256sum --strict -c SHA256SUMS.txt)
+          (cd apk; echo '20383f9f194963ee9dd408643422e353ed099d52c0918fb32789d129ac52761d  DALVETER-offline-overview-9e49c54-debug.apk' | sha256sum --strict -c)
           grep -Fx 'candidate_tree=6ead622bc87421c46e52ab73b9c249d17452eda4' apk/build.txt
           grep -Fx 'release=false' apk/build.txt
           cp apk/build.txt apk/SHA256SUMS.txt evidence/
@@ -72,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import sys, time
+          import json, sys, time
           from pathlib import Path
           sys.path.insert(0, "candidate/scripts/ci")
           import emulator_smoke as s
@@ -82,7 +81,24 @@ jobs:
               result = s.adb("shell","am","start","-W","-n",s.PACKAGE+"/ru.dikora.app.MainActivity")
               assert b"Status: ok" in result, result
           s.launch = launch
-          s.configure_offline()
+          def verify_offline(label):
+              s.adb("shell","cmd","connectivity","airplane-mode","enable")
+              s.adb("shell","svc","wifi","disable")
+              s.adb("shell","svc","data","disable")
+              deadline = time.monotonic() + 40
+              while True:
+                  values = {k:s.adb("shell","settings","get","global",k).decode().strip()
+                            for k in ("airplane_mode_on", "wifi_on", "mobile_data")}
+                  dump = s.adb("shell","dumpsys","connectivity").decode(errors="replace").splitlines()
+                  no_default = any(line.strip() == "Active default network: none" for line in dump)
+                  verified = values["airplane_mode_on"] == "1" and values["wifi_on"] == "0" and no_default
+                  Path(f"evidence/offline-{label}.json").write_text(json.dumps({**values,"no_active_default_network":no_default,"verified":verified},indent=2))
+                  if verified:
+                      return
+                  if time.monotonic() >= deadline:
+                      raise AssertionError(f"Offline not established: {values}, no default network: {no_default}")
+                  time.sleep(2)
+          verify_offline("before-launch")
           launch()
           guest = "Продолжить как гость"
           s.wait_for(lambda r: any("DALVETER" in x or guest in x for x in s.labels(r)), 110, "launcher")
@@ -129,7 +145,7 @@ jobs:
               else:
                   raise
           s.capture("offline-bundled-map", r)
-          s.configure_offline()
+          verify_offline("after-map")
           Path("evidence/smoke-result.txt").write_text("API 35: verified APK install, guest launch offline, cold restart, bundled overview UI captured; screenshot requires review\n")
           PY
       - name: Collect diagnostics and stop emulator
