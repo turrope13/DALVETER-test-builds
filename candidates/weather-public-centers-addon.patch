@@ -1,0 +1,77 @@
+diff --git a/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt b/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
+index d09f14d..210eda6 100644
+--- a/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
++++ b/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
+@@ -272,7 +272,17 @@ internal object MetRegionCenters {
+         "RU-ZAB" to Center("RU-ZAB", "Чита", 52.0550, 113.4650), // NE 1159150737
+     )
+ 
+-    fun find(regionId: String?): Center? = regionId?.let(byRegion::get)
++    // Existing app-only keys: named reference locations only, not geographic assignments.
++    private val byAppKey = mapOf(
++        "APP-CRIMEA" to Center("APP-CRIMEA", "Симферополь", 44.9491, 34.0987), // NE 1159134155
++        "APP-DONETSK" to Center("APP-DONETSK", "Донецк", 48.0019, 37.8280), // NE 1159149331
++        "APP-KHERSON" to Center("APP-KHERSON", "Херсон", 46.6325, 32.6006), // NE 1159134159
++        "APP-LUHANSK" to Center("APP-LUHANSK", "Луганск", 48.5697, 39.3343), // NE 1159134241
++        "APP-SEVASTOPOL" to Center("APP-SEVASTOPOL", "Севастополь", 44.6039, 33.5243), // NE 1159150561
++        "APP-ZAPORIZHZHIA" to Center("APP-ZAPORIZHZHIA", "Запорожье", 47.8592, 35.1748), // NE 1159146313
++    )
++
++    fun find(regionId: String?): Center? = regionId?.let { byRegion[it] ?: byAppKey[it] }
+     fun regionIds(): Set<String> = byRegion.keys.toSet()
+ 
+     fun contains(location: WeatherLocation): Boolean {
+diff --git a/research/MET_PUBLIC_REGION_EXTRA_CENTERS.md b/research/MET_PUBLIC_REGION_EXTRA_CENTERS.md
+new file mode 100644
+index 0000000..84098d5
+--- /dev/null
++++ b/research/MET_PUBLIC_REGION_EXTRA_CENTERS.md
+@@ -0,0 +1,25 @@
++# Additional public settlements for app-only forecast keys
++
++An optional lookup supplement; not part of the 83 ISO key test. App-only
++keys are existing selection IDs, not assertions about sovereignty, legal
++status, administrative extent or country coverage. Display the named
++settlement only and be explicit that the forecast is for that public point,
++not an entire region. Do not fetch without the same explicit consent, and
++never substitute these points for precise GPS. Live origin coverage has
++not been tested for these six settlements.
++
++Natural Earth 1:10m Populated Places is public domain
++(https://www.naturalearthdata.com/about/terms-of-use/). The archived source
++is the same pinned revision as the ISO lookup. The table records the source's
++own ADM0_A3 field verbatim as provenance, not as app classification. All
++coordinates were verified against the pinned source feature ID then truncated
++toward zero to four decimals. Made with Natural Earth.
++
++| App lookup ID | Display name | Natural Earth ID | Source ADM0_A3 | Latitude, longitude |
++|---|---|---:|---|---|
++| `APP-CRIMEA` | Симферополь | 1159134155 | `RUS` | 44.9491, 34.0987 |
++| `APP-DONETSK` | Донецк | 1159149331 | `UKR` | 48.0019, 37.8280 |
++| `APP-KHERSON` | Херсон | 1159134159 | `UKR` | 46.6325, 32.6006 |
++| `APP-LUHANSK` | Луганск | 1159134241 | `UKR` | 48.5697, 39.3343 |
++| `APP-SEVASTOPOL` | Севастополь | 1159150561 | `RUS` | 44.6039, 33.5243 |
++| `APP-ZAPORIZHZHIA` | Запорожье | 1159146313 | `UKR` | 47.8592, 35.1748 |
+diff --git a/scripts/local/MetRegionExtraCentersChecks.kt b/scripts/local/MetRegionExtraCentersChecks.kt
+new file mode 100644
+index 0000000..88abb64
+--- /dev/null
++++ b/scripts/local/MetRegionExtraCentersChecks.kt
+@@ -0,0 +1,17 @@
++package ru.dikora.app.data.weather
++
++fun main() {
++    val expected = mapOf("APP-CRIMEA" to "Симферополь", "APP-DONETSK" to "Донецк",
++        "APP-KHERSON" to "Херсон", "APP-LUHANSK" to "Луганск",
++        "APP-SEVASTOPOL" to "Севастополь", "APP-ZAPORIZHZHIA" to "Запорожье")
++    check(MetRegionCenters.regionIds().size == 83)
++    check(MetRegionCenters.regionIds().none { it.startsWith("APP-") })
++    for ((id, name) in expected) {
++        val place = checkNotNull(MetRegionCenters.find(id)).location()
++        check(place.name == name && MetPilotCity.contains(place))
++        check(!MetPilotCity.contains(place.copy(longitude = checkNotNull(place.longitude) + 0.0001)))
++        check(!MetPilotCity.contains(place.copy(id = "gps-device")))
++    }
++    check(MetRegionCenters.find("APP-UNKNOWN") == null)
++    println("PASS six optional named settlements, separate 83-key ISO roster; modified/GPS inputs denied")
++}
