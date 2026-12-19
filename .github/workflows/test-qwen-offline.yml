@@ -234,7 +234,8 @@ jobs:
           "$bt/apksigner" verify probe.apk
           adb install probe.apk
 
-      - name: Verify clean guest before model staging
+      - name: Verify clean guest and the unstaged setup on Welcome
+        timeout-minutes: 7
         run: python3 tools/scripts/ci/qwen-emulator-diagnostic.py before
       - name: Acquire and stage the exact public model on disposable debug app
         timeout-minutes: 7
