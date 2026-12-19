@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   native-debug-prototype:
-    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == 'c62a5d34433068732ab43a22adaf4dd696f8b2ab'
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == '4f532530efc998702f45988e2f1dcb7bab6c97b8'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
