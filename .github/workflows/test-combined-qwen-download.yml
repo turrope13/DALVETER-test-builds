@@ -185,6 +185,7 @@ jobs:
         run: |
           set -euo pipefail
           p="$RUNNER_TEMP/dv-acceptance"
+          # If the stock AVD launcher blocks foreground, resolve the exact launcher dialog once.
           timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region
       - name: Download Qwen from the same app by explicit Wi-Fi-only action
         timeout-minutes: 12
