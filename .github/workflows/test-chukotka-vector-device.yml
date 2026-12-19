@@ -180,7 +180,7 @@ jobs:
           "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
           "$bt/apksigner" verify probe.apk
           adb install probe.apk
-      - name: Verify the three bundled road areas without a download or picker
+      - name: Verify offline roads and exact live text input without picker
         timeout-minutes: 15
         run: |
           set -euo pipefail
