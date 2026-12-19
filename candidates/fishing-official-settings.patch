@@ -1,0 +1,224 @@
+diff --git a/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt b/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt
+new file mode 100644
+index 0000000..f8ff158
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt
+@@ -0,0 +1,40 @@
++package ru.dikora.app.data.profile
++
++internal data class FishingOfficialSource(val label: String, val url: String)
++
++/** Editorial links only. Region is not a classification of a body of water. */
++internal object FishingOfficialSources {
++    private val national = FishingOfficialSource(
++        "Справочник Росрыболовства",
++        "https://fish.gov.ru/dokumenty/spravochnaya-informacziya/",
++    )
++    private val kaliningrad = listOf(
++        FishingOfficialSource(
++            "Западно-Балтийское территориальное управление",
++            "https://fish.gov.ru/territorial_adm/zapadno-baltijskoe/",
++        ),
++        national,
++    )
++    private val chukotka = listOf(
++        FishingOfficialSource(
++            "Северо-Восточное территориальное управление",
++            "https://fish.gov.ru/territorial_adm/severo-vostochnoe/",
++        ),
++        FishingOfficialSource(
++            "Дальневосточный бассейн · официальная справочная страница",
++            "https://prim.fish.gov.ru/activities/organizatsiya-rybolovstva/vnesenie-izmeneniy/",
++        ),
++        FishingOfficialSource(
++            "Восточно-Сибирское территориальное управление · каталог документов",
++            "https://vstu.fish.gov.ru/docs/prikazi-i-rasporiazheniia-mini/",
++        ),
++        national,
++    )
++    private val fallback = listOf(national)
++
++    fun forRegion(regionId: String?): List<FishingOfficialSource> = when (regionId) {
++        "RU-KGD" -> kaliningrad
++        "RU-CHU" -> chukotka
++        else -> fallback
++    }
++}
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt b/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt
+index b156256..ef94d9c 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/HomeRegionField.kt
+@@ -19,8 +19,10 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalUriHandler
+ import androidx.compose.ui.platform.testTag
+ import androidx.compose.ui.unit.dp
++import ru.dikora.app.data.profile.FishingOfficialSources
+ import ru.dikora.app.data.profile.HomeRegionCatalog
+ import ru.dikora.app.ui.theme.DikoraTokens
+ 
+@@ -38,6 +40,7 @@ internal fun HomeRegionField(
+         }
+         if (onboarding) Text("Можно указать позже в профиле. Геолокация не нужна.",
+             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++        if (!onboarding) FishingSourcesField(current?.id)
+     }
+     if (open) {
+         var query by rememberSaveable { mutableStateOf("") }
+@@ -65,3 +68,40 @@ internal fun HomeRegionField(
+             }, confirmButton = { TextButton(onClick = { open = false }) { Text("Закрыть") } })
+     }
+ }
++
++@Composable
++private fun FishingSourcesField(regionId: String?) {
++    var expanded by rememberSaveable(regionId) { mutableStateOf(false) }
++    var linkFailed by remember(regionId) { mutableStateOf(false) }
++    val uriHandler = LocalUriHandler.current
++    OutlinedButton(
++        onClick = { expanded = !expanded; linkFailed = false },
++        modifier = Modifier.fillMaxWidth().heightIn(min = DikoraTokens.touchTarget),
++    ) {
++        Text(if (expanded) "Скрыть официальные источники" else "Официальные источники по рыболовству")
++    }
++    if (expanded) {
++        Text(
++            "Приложение не определяет правила для конкретного водоёма. Перед выездом проверьте актуальные требования в официальных источниках.",
++            style = MaterialTheme.typography.bodySmall,
++        )
++        FishingOfficialSources.forRegion(regionId).forEach { source ->
++            TextButton(
++                onClick = {
++                    linkFailed = try {
++                        uriHandler.openUri(source.url)
++                        false
++                    } catch (_: IllegalArgumentException) {
++                        true
++                    }
++                },
++                modifier = Modifier.fillMaxWidth().heightIn(min = DikoraTokens.touchTarget),
++            ) {
++                Text(source.label, Modifier.fillMaxWidth())
++            }
++        }
++        if (linkFailed) {
++            Text("Не удалось открыть ссылку. Проверьте, установлен ли браузер.", style = MaterialTheme.typography.bodySmall)
++        }
++    }
++}
+diff --git a/app/src/test/java/ru/dikora/app/data/profile/FishingOfficialSourcesTest.kt b/app/src/test/java/ru/dikora/app/data/profile/FishingOfficialSourcesTest.kt
+new file mode 100644
+index 0000000..335148c
+--- /dev/null
++++ b/app/src/test/java/ru/dikora/app/data/profile/FishingOfficialSourcesTest.kt
+@@ -0,0 +1,48 @@
++package ru.dikora.app.data.profile
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import java.net.URI
++
++class FishingOfficialSourcesTest {
++    private val national = "https://fish.gov.ru/dokumenty/spravochnaya-informacziya/"
++
++    @Test fun kaliningradHasTerritorialDirectoryAndNationalIndex() {
++        assertEquals(
++            listOf("https://fish.gov.ru/territorial_adm/zapadno-baltijskoe/", national),
++            FishingOfficialSources.forRegion("RU-KGD").map { it.url },
++        )
++    }
++
++    @Test fun chukotkaShowsOfficialDirectoriesWithoutChoosingARule() {
++        assertEquals(
++            listOf(
++                "https://fish.gov.ru/territorial_adm/severo-vostochnoe/",
++                "https://prim.fish.gov.ru/activities/organizatsiya-rybolovstva/vnesenie-izmeneniy/",
++                "https://vstu.fish.gov.ru/docs/prikazi-i-rasporiazheniia-mini/",
++                national,
++            ),
++            FishingOfficialSources.forRegion("RU-CHU").map { it.url },
++        )
++    }
++
++    @Test fun absentOrUnknownRegionOnlyOffersNationalIndex() {
++        for (region in listOf(null, "RU-MOW", "", "https://example.invalid/", "RU-CHU?unsafe")) {
++            assertEquals(listOf(national), FishingOfficialSources.forRegion(region).map { it.url })
++        }
++    }
++
++    @Test fun everyLinkIsFixedHttpsAndUsesAnOfficialHost() {
++        val allowedHosts = setOf("fish.gov.ru", "prim.fish.gov.ru", "vstu.fish.gov.ru")
++        val sources = listOf(null, "RU-KGD", "RU-CHU").flatMap(FishingOfficialSources::forRegion)
++        assertTrue(sources.map { it.url }.distinct().size == 5)
++        for (source in sources) {
++            val uri = URI(source.url)
++            assertTrue(source.label.isNotBlank())
++            assertEquals("https", uri.scheme)
++            assertTrue(uri.host in allowedHosts)
++            assertTrue(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
++        }
++    }
++}
+diff --git a/app/src/test/java/ru/dikora/app/ui/FishingSourcesSettingsUiTest.kt b/app/src/test/java/ru/dikora/app/ui/FishingSourcesSettingsUiTest.kt
+new file mode 100644
+index 0000000..c31b5ea
+--- /dev/null
++++ b/app/src/test/java/ru/dikora/app/ui/FishingSourcesSettingsUiTest.kt
+@@ -0,0 +1,54 @@
++package ru.dikora.app.ui
++
++import android.app.Application
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.ui.platform.LocalUriHandler
++import androidx.compose.ui.platform.UriHandler
++import androidx.compose.ui.test.assertIsDisplayed
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.test.onNodeWithText
++import androidx.compose.ui.test.performClick
++import org.junit.Assert.assertEquals
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import ru.dikora.app.ui.screens.HomeRegionField
++import ru.dikora.app.ui.theme.DikoraTheme
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h600dp")
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class FishingSourcesSettingsUiTest {
++    @get:Rule val compose = createComposeRule()
++
++    @Test fun noFishingReferenceOnWelcome() {
++        compose.setContent {
++            DikoraTheme(darkTheme = false) { HomeRegionField(null, true, {}, onboarding = true) }
++        }
++        compose.onNodeWithText("Официальные источники по рыболовству").assertDoesNotExist()
++    }
++
++    @Test fun settingsFallbackOpensOnlyAfterTappingAnOfficialLink() {
++        val opened = mutableListOf<String>()
++        val record = object : UriHandler {
++            override fun openUri(uri: String) { opened.add(uri) }
++        }
++        compose.setContent {
++            CompositionLocalProvider(LocalUriHandler provides record) {
++                DikoraTheme(darkTheme = false) { HomeRegionField(null, true, {}) }
++            }
++        }
++        val link = compose.onNodeWithText("Справочник Росрыболовства")
++        link.assertDoesNotExist()
++        compose.onNodeWithText("Официальные источники по рыболовству").performClick()
++        link.assertIsDisplayed()
++        compose.runOnIdle { assertEquals(emptyList<String>(), opened) }
++        link.performClick()
++        compose.runOnIdle {
++            assertEquals(listOf("https://fish.gov.ru/dokumenty/spravochnaya-informacziya/"), opened)
++        }
++    }
++}
