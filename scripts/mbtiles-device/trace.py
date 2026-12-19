@@ -52,24 +52,47 @@ def main():
     def sh(*args): return adb("shell",*args).decode().strip()
     require(sh("getprop","ro.kernel.qemu")=="1" and sh("getprop","ro.build.version.sdk")=="35","unexpected device")
     def tree():
-        sh("uiautomator","dump","/sdcard/dv-raster.xml")
-        return ET.fromstring(adb("exec-out","cat","/sdcard/dv-raster.xml"))
+        path="/sdcard/dv-raster.xml"
+        sh("rm","-f",path)
+        sh("uiautomator","dump",path)
+        root=ET.fromstring(adb("exec-out","cat",path))
+        if root.tag!="hierarchy" or not list(root.iter("node")):
+            raise ET.ParseError("empty UI hierarchy")
+        return root
     def poll(f,what,seconds=35):
         end=time.monotonic()+seconds
         while time.monotonic()<end:
-            result=f()
+            try:
+                result=f()
+            except (subprocess.SubprocessError, ET.ParseError):
+                time.sleep(2)
+                continue
             if result: return result
-            time.sleep(.5)
+            time.sleep(.7)
         raise TimeoutError(what)
     def tap(n):
         x,y,r,b=bounds(n)
         sh("input","tap",(x+r)//2,(y+b)//2)
-    def click(package,label):
+    def click(package,label,seconds=40,scroll=False):
+        swipes=0
         def one():
-            matches=matching(tree(),package,label)
-            require(len({bounds(n) for n in matches})<=1,"ambiguous "+label)
-            return matches[0] if matches else None
-        tap(poll(one,label))
+            nonlocal swipes
+            root=tree()
+            parents={child:parent for parent in root.iter() for child in parent}
+            candidates=[]
+            for n in matching(root,package,label):
+                while n is not None and n.get("package")==package:
+                    if n.get("clickable")=="true" and n.get("enabled")=="true" and bounds(n):
+                        candidates.append(n)
+                        break
+                    n=parents.get(n)
+            require(len({bounds(n) for n in candidates})<=1,"ambiguous "+label)
+            if candidates: return candidates[0]
+            if scroll and swipes<7:
+                sh("input","swipe",535,1960,535,1000,380)
+                swipes+=1
+                time.sleep(1)
+        tap(poll(one,label,seconds))
     def off(label):
         def check():
             values=[sh("settings","get","global",key) for key in ("airplane_mode_on","wifi_on","mobile_data")]
@@ -95,14 +118,15 @@ def main():
         require(local.is_file() and local.stat().st_size <= 1024*1024,"fixture unavailable/too large")
         adb("push",local,"/sdcard/Download/"+name,timeout=30)
     launch()
-    click(a.package,"Выбрать регион")
+    poll(lambda:(r if matching(r,a.package,"DALVETER") or matching(r,a.package,"Выбрать регион") else None) if (r:=tree()) is not None else None,"Welcome",100)
+    click(a.package,"Выбрать регион",seconds=85,scroll=True)
     poll(lambda:matching(tree(),a.package,"Поиск региона"),"region field")
     typed=adb("shell","am","instrument","-w","ru.dalveter.probe/.SearchInput",timeout=40)
     require(b"UNICODE_QUERY_SET" in typed and b"INSTRUMENTATION_CODE: -1" in typed,"region input failed")
     click(a.package,"Калининградская область")
     poll(lambda:(r if matching(r,a.package,"Калининградская область") and
          not matching(r,a.package,"Поиск региона") else None) if (r:=tree()) is not None else None,"region saved")
-    click(a.package,"Продолжить как гость")
+    click(a.package,"Продолжить как гость",seconds=60,scroll=True)
     def map_tab():
         ns=matching(tree(),a.package,"Карта")
         return max(ns,key=lambda n:bounds(n)[3]) if ns else None
