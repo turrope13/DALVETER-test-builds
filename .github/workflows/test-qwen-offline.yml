@@ -108,6 +108,10 @@ jobs:
           echo "6c5a47c6bd83295295739509a184eab7b3e53f880968f6c74129ee083e6f7aa4  $quiet" | sha256sum -c
           git apply --index --whitespace=error-all "$quiet"
           test "$(git write-tree)" = 9b1dacb2629e1e76dc6c3404750dd018207977c3
+          drawer=../tools/candidates/drawer-9b1dacb.patch
+          echo "5ffff6c08ee4b00d0db4b39260a0bc845839e09d86ea8042bc6588a410a6a494  $drawer" | sha256sum -c
+          git apply --index --whitespace=error-all "$drawer"
+          test "$(git write-tree)" = 33990d02e8fc58e4cb29a53ddf5376692fa70bfc
           git diff --check && git diff --cached --check
       - name: Build disposable emulator package
         working-directory: candidate
