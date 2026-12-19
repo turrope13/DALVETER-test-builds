@@ -102,6 +102,10 @@ jobs:
           echo "639827fa75e73693f3f9281b0265a8601d8505067ee366277c82851a2278c09d  $diagnostic" | sha256sum -c
           git apply --index --whitespace=error-all "$diagnostic"
           test "$(git write-tree)" = e6fdecd2bb2d8954502170c7a241b8529847605e
+          repair=../control/candidates/pilot-weather-full-width.patch
+          echo "bbce33c986d40f6a1cc755d004998301ac0c4b04822bd92efcd03c8fa72d7dbe  $repair" | sha256sum -c
+          git apply --index --whitespace=error-all "$repair"
+          test "$(git rev-parse :app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt)" = b1f03e38c46c473c4a622e7a27ad5d6b7e3d93a1
           git diff --cached --check
       - name: Compile source and run focused Android JVM checks without packaging
         working-directory: candidate
