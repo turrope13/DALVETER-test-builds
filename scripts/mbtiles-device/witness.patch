@@ -1,0 +1,37 @@
+--- a/app/src/main/java/ru/dikora/app/ui/map/OnlineRasterSurface.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/OnlineRasterSurface.kt
+@@ -115,7 +115,12 @@
+     Box(modifier.onSizeChanged { size = it }) {
+         Canvas(Modifier.fillMaxSize().semantics {
+             val source = if (local != null) "Офлайн-карта MBTiles" else "Онлайн-карта"
+-            contentDescription = "$source. Масштаб $z. Сохранённых точек в слое: ${points.size}"
++            val witness = if (local != null && local.rasterFormat == "png" && points.isEmpty() &&
++                userPosition == null && size.width > 0 && size.height > 0 &&
++                context.packageName == "ru.dikora.app.regionaldiagnostic" &&
++                (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
++            ) "; DV_RASTER_V1 x=${center.x} y=${center.y} w=${size.width} h=${size.height} fmt=${local.rasterFormat}" else ""
++            contentDescription = "$source. Масштаб $z. Сохранённых точек в слое: ${points.size}$witness"
+         }.pointerInput(z) {
+             detectTapGestures { tap ->
+                 val radius = 24.dp.toPx()
+--- a/app/src/main/java/ru/dikora/app/ui/map/MbTilesViewer.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/MbTilesViewer.kt
+@@ -24,6 +24,8 @@
+         }
+     }
+ 
++    internal val rasterFormat: String
++
+     init {
+         check(db.isReadOnly)
+         db.rawQuery("SELECT name, type, sql FROM sqlite_master WHERE name IN ('tiles','metadata')", null).use {
+@@ -34,7 +36,8 @@
+             }
+             require(count == 2)
+         }
+-        require(metadata("format")?.lowercase() in setOf("png", "jpg", "jpeg", "webp"))
++        rasterFormat = metadata("format")?.lowercase().orEmpty()
++        require(rasterFormat in setOf("png", "jpg", "jpeg", "webp"))
+     }
+ 
+     private val xyz = when (metadata("scheme")?.lowercase()) {
