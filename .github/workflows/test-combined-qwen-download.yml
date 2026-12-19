@@ -168,7 +168,7 @@ jobs:
           adb shell getprop ro.build.version.sdk | tr -d '\r' > evidence/api.txt
           grep -Fx 35 evidence/api.txt
           adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-      - name: Download once through the real application control
+      - name: Open Qwen setup and download once through the real application control
         timeout-minutes: 12
         run: |
           set -euo pipefail
