@@ -114,26 +114,11 @@ def stop_network():
     raise AssertionError("Android active default network not demonstrably absent")
 
 def open_assistant():
-    def find_with_scroll(labels):
-        for attempt in range(7):
-            node=find(hierarchy(),labels)
-            if node is not None: return node
-            if attempt < 6:
-                adb("shell","input","swipe","535","1960","535","1060","380")
-                time.sleep(.6)
-        raise AssertionError("Home shortcut not visible: " + labels[0])
-    ai=("ИИ-помощник",)
-    node=find(hierarchy(),ai)
-    if node is None:
-        expanded=("Свернуть инструменты",)
-        try:
-            state=find_with_scroll(("Все инструменты",*expanded))
-            if value(state)!="Свернуть инструменты":
-                adb("shell","input","tap",*point(state))
-        except AssertionError:
-            raise AssertionError("Home tools control not reachable")
-        node=find_with_scroll(ai)
-    adb("shell","input","tap",*point(node))
+    tap("Открыть меню")
+    wait(lambda r:find(r,("Меню",)) is not None,35,"actually open navigation drawer")
+    tap("ИИ-помощник")
+    wait(lambda r:find(r,("Доступ",)) is not None and
+        find(r,("Закрыть меню",)) is None,35,"assistant opened and drawer closed")
 
 def select_local():
     tree = wait(lambda r:r if find(r,("Только локальный AI (100% офлайн)",)) is not None else None,20,"provider controls")
