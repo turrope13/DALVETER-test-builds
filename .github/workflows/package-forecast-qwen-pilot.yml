@@ -41,16 +41,6 @@ jobs:
           test -x "$JAVA_HOME_17_X64/bin/java"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("app/build.gradle.kts")
-          text = p.read_text(encoding="utf-8")
-          marker = '    namespace = "ru.dikora.app"\n'
-          assert text.count(marker) == 1
-          replacement = marker + '    buildTypes { getByName("debug") { applicationIdSuffix = ".weatherpilot" } }\n'
-          p.write_text(text.replace(marker, replacement, 1), encoding="utf-8")
-          PY
-          test "$(git diff --name-only)" = "app/build.gradle.kts"
           patch=../control/candidates/usability-weatherpilot-combined-9e49.patch
           echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
           git apply --index --whitespace=error-all "$patch"
@@ -121,7 +111,24 @@ jobs:
           grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*26[.]3[.]11579264[[:space:]]*$' "$ANDROID_HOME/ndk/26.3.11579264/source.properties"
           bash scripts/ci/provision-llama-source.sh
           mkdir -p "$RUNNER_TEMP/prototype"
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a -ProbolectricRepoUrl=https://maven-central.storage-download.googleapis.com/maven2 :app:testDebugUnitTest --tests 'ru.dikora.app.ui.WeatherExplicitRecheckUiTest' --tests 'ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest' :app:assembleDebug
+          # These tests cover the standard build with no configured pilot provider.
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false -ProbolectricRepoUrl=https://maven-central.storage-download.googleapis.com/maven2 :app:testDebugUnitTest --tests 'ru.dikora.app.ui.WeatherExplicitRecheckUiTest' --tests 'ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest'
+      - name: Assemble isolated ARM64 pilot
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/build.gradle.kts")
+          text = p.read_text(encoding="utf-8")
+          marker = '    namespace = "ru.dikora.app"\n'
+          assert text.count(marker) == 1
+          replacement = marker + '    buildTypes { getByName("debug") { applicationIdSuffix = ".weatherpilot" } }\n'
+          p.write_text(text.replace(marker, replacement, 1), encoding="utf-8")
+          PY
+          test "$(git diff --name-only)" = "app/build.gradle.kts"
+          test "$(git write-tree)" = 5cc429ea305e6ef75a4c7ff0b5a979a4b9085071
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:assembleDebug
       - name: Save focused test diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
