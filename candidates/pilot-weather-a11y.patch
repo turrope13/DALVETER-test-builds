@@ -1,0 +1,148 @@
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+index c9d7f35..916e255 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+@@ -77,6 +77,8 @@ import androidx.compose.ui.text.input.KeyboardType
+ import androidx.compose.ui.text.style.TextOverflow
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.res.painterResource
++import androidx.compose.ui.semantics.LiveRegionMode
++import androidx.compose.ui.semantics.liveRegion
+ import androidx.compose.ui.semantics.heading
+ import androidx.compose.ui.semantics.semantics
+ import androidx.core.content.ContextCompat
+@@ -385,20 +387,7 @@ fun WeatherScreen(
+                     MetCityPilotForecast { available ->
+                         // A pilot result can arrive before this parent recomposes or its next tick fires.
+                         val pilotNow = forecastClockTick.value.let { repository.forecastTimeNow() }
+-                        if (available.forecast.fetchedAt > pilotNow) {
+-                            StatusCard(WeatherDataStatus.UNAVAILABLE,
+-                                "Время получения прогноза ещё не наступило по часам устройства. Проверь дату и время.")
+-                        } else {
+-                            val status = available.forecast.status(pilotNow)
+-                            if (status == WeatherDataStatus.STALE) {
+-                                Text(WeatherDataStatus.STALE.label, style = MaterialTheme.typography.titleSmall,
+-                                    fontWeight = FontWeight.Bold)
+-                            }
+-                            val point = available.forecast.nearbySample(pilotNow)?.point
+-                                ?: available.forecast.hourly.lastOrNull { it.time <= pilotNow && forecastPointHasData(it) }
+-                            point?.let { WeatherForecastPointCard(it) }
+-                            PilotForecastSource(available, status, pilotNow)
+-                        }
++                        PilotForecastReadings(available, pilotNow)
+                     }
+                     CurrentLocationCard(
+                         places = places,
+@@ -769,6 +758,25 @@ private fun forecastStatusDetail(
+     append(" · ${forecastValidityLabel(result.forecast, status, now)} · ${result.forecast.attribution}")
+ }
+ 
++@Composable
++internal fun PilotForecastReadings(available: WeatherForecastResult.Available, pilotNow: Long) {
++    if (available.forecast.fetchedAt > pilotNow) {
++        StatusCard(WeatherDataStatus.UNAVAILABLE,
++            "Время получения прогноза ещё не наступило по часам устройства. Проверь дату и время.")
++    } else {
++        val status = available.forecast.status(pilotNow)
++        if (status == WeatherDataStatus.STALE) {
++            Text(WeatherDataStatus.STALE.label, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
++                style = MaterialTheme.typography.titleSmall,
++                fontWeight = FontWeight.Bold)
++        }
++        val point = available.forecast.nearbySample(pilotNow)?.point
++            ?: available.forecast.hourly.lastOrNull { it.time <= pilotNow && forecastPointHasData(it) }
++        point?.let { WeatherForecastPointCard(it) }
++        PilotForecastSource(available, status, pilotNow)
++    }
++}
++
+ @Composable
+ private fun PilotForecastSource(result: WeatherForecastResult.Available, status: WeatherDataStatus, now: Long) {
+     var expanded by remember(result.forecast.locationId) { mutableStateOf(false) }
+diff --git a/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt b/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt
+new file mode 100644
+index 0000000..693c1e5
+--- /dev/null
++++ b/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt
+@@ -0,0 +1,81 @@
++package ru.dikora.app.ui
++
++import android.app.Application
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.runtime.CompositionLocalProvider
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.semantics.LiveRegionMode
++import androidx.compose.ui.semantics.SemanticsActions
++import androidx.compose.ui.semantics.SemanticsProperties
++import androidx.compose.ui.test.*
++import androidx.compose.ui.test.junit4.createComposeRule
++import androidx.compose.ui.text.TextLayoutResult
++import androidx.compose.ui.unit.Density
++import org.junit.Rule
++import org.junit.Test
++import org.junit.runner.RunWith
++import org.robolectric.RobolectricTestRunner
++import org.robolectric.annotation.Config
++import org.robolectric.annotation.GraphicsMode
++import ru.dikora.app.data.weather.WeatherForecast
++import ru.dikora.app.data.weather.WeatherForecastPoint
++import ru.dikora.app.data.weather.WeatherForecastResult
++import ru.dikora.app.ui.screens.PilotForecastReadings
++import ru.dikora.app.ui.theme.DikoraTheme
++
++@RunWith(RobolectricTestRunner::class)
++@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h600dp")
++@GraphicsMode(GraphicsMode.Mode.NATIVE)
++class WeatherCityPilotReadingsUiTest {
++    @get:Rule val compose = createComposeRule()
++
++    @Test fun expiredPilotReadingsPrecedeSourceAndStayReadableWhenDetailsOpenAt200Percent() {
++        val now = 1_700_000_000_000L
++        val point = WeatherForecastPoint(now - 30_000L, temperatureC = -7.5, windSpeedMps = 3.5)
++        val attribution = "MET Norway — CC BY 4.0; локальный тестовый снимок"
++        val result = WeatherForecastResult.Available(
++            WeatherForecast("synthetic-city", now - 60_000L, now, "MET Norway", attribution,
++                hourly = listOf(point)),
++            fromCache = true,
++        )
++        compose.setContent {
++            val density = LocalDensity.current
++            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
++                DikoraTheme(darkTheme = false) {
++                    Column(Modifier.verticalScroll(rememberScrollState())) { PilotForecastReadings(result, now) }
++                }
++            }
++        }
++        val stale = compose.onNode(hasText("Данные устарели") and
++            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
++        val temperature = compose.onNodeWithText("-7.5 °C")
++        val wind = compose.onNodeWithText("Ветер: 3.5 м/с")
++        val source = compose.onNodeWithText("Источник: MET Norway / CC BY 4.0 · Сроки и лицензия")
++        stale.assertIsDisplayed()
++        temperature.assertIsDisplayed()
++        check(temperature.fetchSemanticsNode().positionInRoot.y < source.fetchSemanticsNode().positionInRoot.y)
++        check(wind.fetchSemanticsNode().positionInRoot.y < source.fetchSemanticsNode().positionInRoot.y)
++        assertTextFits(temperature)
++        assertTextFits(wind)
++        compose.onNodeWithText(attribution, substring = true).assertDoesNotExist()
++        source.performScrollTo().assertIsDisplayed().assertHasClickAction().performClick()
++        val details = compose.onNode(hasText(attribution, substring = true) and
++            hasText("срок действия истёк", substring = true))
++        assertTextFits(details)
++        stale.performScrollTo().assertIsDisplayed()
++        compose.onNodeWithText("Источник: MET Norway / CC BY 4.0 · Скрыть детали")
++            .performScrollTo().performClick()
++        details.assertDoesNotExist()
++        stale.performScrollTo().assertIsDisplayed()
++    }
++
++    private fun assertTextFits(node: SemanticsNodeInteraction) {
++        node.performScrollTo().assertIsDisplayed()
++        val layouts = mutableListOf<TextLayoutResult>()
++        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
++        check(layouts.isNotEmpty() && layouts.none { it.hasVisualOverflow })
++    }
++}
