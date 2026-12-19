@@ -180,13 +180,13 @@ jobs:
           adb shell getprop ro.build.version.sdk | tr -d '\r' > evidence/api.txt
           grep -Fx 35 evidence/api.txt
           adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-      - name: Verify offline first launch and request one explicit public-centre forecast
+      - name: Verify the same offline first launch without repeating the forecast request
         timeout-minutes: 9
         run: |
           set -euo pipefail
           p="$RUNNER_TEMP/dv-acceptance"
           # Follow the measured scroll viewport, including when the emulator reports 1920 px.
-          timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region
+          timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region --reuse-verified-forecast
       - name: Download Qwen from the same app by explicit Wi-Fi-only action
         timeout-minutes: 12
         run: |
