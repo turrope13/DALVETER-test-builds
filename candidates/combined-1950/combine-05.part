@@ -1,0 +1,357 @@
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=45"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=45"
++        }
++      ]
++    },
++    {
++      "id": "bird-spectacled-guillemot",
++      "title": "Очковый чистик",
++      "category": "BIRDS",
++      "summary": "Морская птица с тёмным клювом и заметным светлым пятном вокруг глаза.",
++      "body": "Летом оперение очкового чистика преимущественно тёмное, а вокруг глаза выделяется белое пятно. Лапы красные, клюв прямой. Сопоставляйте рисунок лица и силуэт: издали мелкие детали не всегда различимы.",
++      "regionalNotes": "Институт биологических проблем Севера ДВО РАН описывает присутствие вида на северо-востоке России, в регионе Охотского моря.",
++      "seasonalNotes": "На сезонных перемещениях держится в прибрежных морских водах; конкретные сроки для всей России не приводятся.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области",
++      "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Cepphus carbo",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo"
++        }
++      ]
++    },
++    {
++      "id": "bird-grey-tailed-tattler",
++      "title": "Сибирский пепельный улит",
++      "category": "BIRDS",
++      "summary": "Кулик с пепельно-серым верхом, светлой полосой над глазом и сравнительно короткими жёлтыми ногами.",
++      "body": "Клюв у этого кулика длинный и тёмный. На груди и боках бывает заметен поперечный рисунок; низ туловища светлее верха. При сравнении с другими куликами смотрите на ноги, клюв и рисунок оперения вместе.",
++      "regionalNotes": "ИБПС ДВО РАН отмечает вид в Чукотке, Корякии, на Камчатке и в горных районах северо-востока России. Это примеры, не границы ареала.",
++      "seasonalNotes": "В сезон перемещений встречается не только у горных рек, но и на каменистых морских берегах.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области (название Heteroscelus brevipes)",
++      "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "CHUKOTKA",
++        "KAMCHATKA",
++        "FAR_EAST"
++      ],
++      "scientificName": "Tringa brevipes",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes"
++        }
++      ]
++    },
++    {
++      "id": "bird-brant-goose",
++      "title": "Чёрная казарка",
++      "category": "BIRDS",
++      "summary": "Небольшой тёмный гусь; у взрослых птиц на шее заметна белая отметина.",
++      "body": "У чёрной казарки тёмные голова и шея, чёрные ноги и клюв. Белая отметина на шее хорошо видна у взрослых, но у молодых её может не быть. Один цветовой признак или размер не дают уверенного определения.",
++      "regionalNotes": "По сводке ИБПС ДВО РАН, в Магаданской области вид встречается во время миграций, главным образом в приморской полосе. Это региональный пример.",
++      "seasonalNotes": "В этой части Дальнего Востока наблюдения связаны с перелётами; сроки и численность здесь не оцениваются.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области",
++      "sourceUrl": "https://birds.ibpn.ru/branta-bernicla",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Branta bernicla",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/branta-bernicla"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/branta-bernicla"
++        }
++      ]
+     }
+   ]
+ }
+diff --git a/app/src/main/java/ru/dikora/app/DikoraApp.kt b/app/src/main/java/ru/dikora/app/DikoraApp.kt
+index c3f8495..f8492c4 100644
+--- a/app/src/main/java/ru/dikora/app/DikoraApp.kt
++++ b/app/src/main/java/ru/dikora/app/DikoraApp.kt
+@@ -406,6 +406,7 @@ fun DikoraApp() {
+                 safetyRepository = safetyRepository,
+                 safetyReminderScheduler = safetyReminderScheduler,
+                 darkTheme = darkTheme,
++                homeRegionId = homeRegionId,
+                 regionField = {
+                     ru.dikora.app.ui.screens.HomeRegionField(homeRegionId, !settingsWriting, chooseHomeRegion)
+                 },
+@@ -555,6 +556,7 @@ private fun MainShell(
+     safetyRepository: SafetyRepository,
+     safetyReminderScheduler: SafetyReminderScheduler,
+     darkTheme: Boolean,
++    homeRegionId: String?,
+     regionField: @Composable () -> Unit,
+     onDarkThemeChange: (Boolean) -> Unit
+ ) {
+@@ -1784,6 +1786,7 @@ private fun MainShell(
+                 )
+                 AppTab.PLACES -> PlacesScreen(
+                     repository = placeRepository,
++                    homeRegionId = homeRegionId,
+                     historySource = placeVisitHistorySource,
+                     placeVisitStore = placeVisitStore,
+                     onOpenOuting = ::openJournalOuting,
+diff --git a/app/src/main/java/ru/dikora/app/data/map/BundledChukotkaPilot.kt b/app/src/main/java/ru/dikora/app/data/map/BundledChukotkaPilot.kt
+new file mode 100644
+index 0000000..695d1ed
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/data/map/BundledChukotkaPilot.kt
+@@ -0,0 +1,110 @@
++package ru.dikora.app.data.map
++
++import java.io.File
++import java.io.IOException
++import java.io.InputStream
++import java.nio.file.Files
++import java.nio.file.LinkOption
++import java.nio.file.StandardCopyOption
++import java.nio.file.StandardOpenOption
++import java.security.MessageDigest
++import kotlin.math.PI
++import kotlin.math.floor
++import kotlin.math.ln
++import kotlin.math.tan
++
++internal object BundledChukotkaPilot {
++    private const val PACKAGE = "ru.dikora.app.chukotkapilot"
++    const val ASSET_DIRECTORY = "map/chukotka-pilot"
++    const val ATTRIBUTION = "© OpenStreetMap contributors · ODbL 1.0"
++    private const val TILE_COUNT = 8192 // z13; only allow tiles with observed highway data.
++
++    data class Point(val latitude: Double, val longitude: Double)
++    data class Bounds(val south: Double, val west: Double, val north: Double, val east: Double)
++
++    enum class Sample(
++        val id: String,
++        val title: String,
++        val center: Point,
++        val bounds: Bounds,
++        val bytes: Int,
++        val sha256: String,
++        val occupiedZ13: Set<Pair<Int, Int>>,
++    ) {
++        ANADYR(
++            "anadyr", "Анадырь", Point(64.734, 177.518), Bounds(64.64, 177.30, 64.83, 177.64),
++            39353, "b9f78fa3b7d7a6dd7e72f1d4af9675949fbba0288dfd132cd24d219046438ecc",
++            setOf(8134 to 2145, 8134 to 2146, 8134 to 2147, 8135 to 2145, 8135 to 2146, 8136 to 2145),
++        ),
++        PROVIDENIYA(
++            "provideniya", "Провидения", Point(64.423, -173.225), Bounds(64.36, -173.38, 64.52, -173.10),
++            21733, "962e24315876b84d492d2a82e2949c8937c52d8d9df10c6b4eb651f6e3fc8b0d",
++            setOf(153 to 2162, 153 to 2163, 154 to 2161, 154 to 2162, 154 to 2163, 155 to 2161, 155 to 2162, 155 to 2163),
++        ),
++        UELEN(
++            "uelen", "Уэлен", Point(66.159, -169.810), Bounds(66.09, -169.95, 66.23, -169.67),
++            8645, "cb528445d59541b7082d76ffbd2498a70a06744c319c4bde493601c506d79063",
++            setOf(230 to 2067, 230 to 2069, 231 to 2067, 231 to 2068, 231 to 2069, 232 to 2068, 232 to 2069),
++        );
++
++        val filename: String get() = "$id-roads-pilot.map"
++
++        fun hasVerifiedTile(point: Point): Boolean {
++            val (lat, lon) = point
++            // No longitude wrapping: each fixture is independent and on only one side.
++            if (lat !in bounds.south..bounds.north || lon !in bounds.west..bounds.east) return false
++            val x = floor((lon + 180.0) / 360.0 * TILE_COUNT).toInt()
++            val y = floor((1.0 - ln(tan(PI / 4.0 + Math.toRadians(lat) / 2.0)) / PI) / 2.0 * TILE_COUNT).toInt()
++            return (x to y) in occupiedZ13
++        }
++    }
++
++    /** Before the first explicit selection the screen renders its existing starter overview. */
++    fun choices(
++        debug: Boolean, applicationId: String, region: String?, starterAvailable: Boolean,
++        userMapRequested: Boolean, foundPlace: Point?,
++    ): List<Sample> {
++        if (!debug || applicationId != PACKAGE || region != "RU-CHU" || !starterAvailable || userMapRequested) {
++            return emptyList()
++        }
++        return if (foundPlace == null) Sample.entries else Sample.entries.filter { it.hasVerifiedTile(foundPlace) }
++    }
++
++    /** Only explicit pilot entry calls this, on IO. Never uses the installed-map catalog or viewport store. */
++    @Synchronized
++    @Throws(IOException::class)
++    fun materialize(sample: Sample, directory: File, openAsset: () -> InputStream): File {
++        val content = ByteArray(sample.bytes)
++        openAsset().use { source ->
++            var offset = 0
++            while (offset < content.size) {
++                val count = source.read(content, offset, content.size - offset)
++                if (count <= 0) throw IOException("Incomplete bundled map")
++                offset += count
++            }
++            if (source.read() != -1) throw IOException("Oversized bundled map")
++        }
++        if (digest(content) != sample.sha256) throw IOException("Unverified bundled map")
++
++        if ((!directory.isDirectory && !directory.mkdirs()) || Files.isSymbolicLink(directory.toPath())) {
++            throw IOException("Pilot cache unavailable")
++        }
++        val target = directory.resolve(sample.filename).toPath()
++        val staging = directory.resolve(".${sample.filename}.new").toPath()
++        // A killed process may leave one bounded staging file per fixture, never an installed map.
++        Files.deleteIfExists(staging)
++        if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == content.size.toLong() &&
++            Files.readAllBytes(target).contentEquals(content)
++        ) return target.toFile()
++        try {
++            Files.write(staging, content, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
++            Files.move(staging, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
++        } finally {
++            Files.deleteIfExists(staging)
++        }
++        return target.toFile()
++    }
++
++    private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
++        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
++}
+diff --git a/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt b/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt
+new file mode 100644
+index 0000000..f8ff158
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/data/profile/FishingOfficialSources.kt
+@@ -0,0 +1,40 @@
++package ru.dikora.app.data.profile
++
++internal data class FishingOfficialSource(val label: String, val url: String)
++
++/** Editorial links only. Region is not a classification of a body of water. */
++internal object FishingOfficialSources {
++    private val national = FishingOfficialSource(
++        "Справочник Росрыболовства",
++        "https://fish.gov.ru/dokumenty/spravochnaya-informacziya/",
++    )
++    private val kaliningrad = listOf(
++        FishingOfficialSource(
++            "Западно-Балтийское территориальное управление",
++            "https://fish.gov.ru/territorial_adm/zapadno-baltijskoe/",
++        ),
++        national,
++    )
++    private val chukotka = listOf(
++        FishingOfficialSource(
++            "Северо-Восточное территориальное управление",
++            "https://fish.gov.ru/territorial_adm/severo-vostochnoe/",
++        ),
++        FishingOfficialSource(
++            "Дальневосточный бассейн · официальная справочная страница",
++            "https://prim.fish.gov.ru/activities/organizatsiya-rybolovstva/vnesenie-izmeneniy/",
++        ),
++        FishingOfficialSource(
++            "Восточно-Сибирское территориальное управление · каталог документов",
++            "https://vstu.fish.gov.ru/docs/prikazi-i-rasporiazheniia-mini/",
++        ),
++        national,
++    )
++    private val fallback = listOf(national)
++
++    fun forRegion(regionId: String?): List<FishingOfficialSource> = when (regionId) {
++        "RU-KGD" -> kaliningrad
++        "RU-CHU" -> chukotka
++        else -> fallback
++    }
++}
+diff --git a/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt b/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt
+new file mode 100644
+index 0000000..e2e8f72
+--- /dev/null
++++ b/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt
+@@ -0,0 +1,122 @@
++package ru.dikora.app.ui.map
++
++import androidx.compose.foundation.layout.FlowRow
++import androidx.compose.foundation.layout.ExperimentalLayoutApi
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.unit.dp
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import ru.dikora.app.BuildConfig
++import ru.dikora.app.data.PlaceCoordinates
++import ru.dikora.app.data.map.BundledChukotkaPilot
++import ru.dikora.app.data.map.OfflineMapCatalogEntry
++import ru.dikora.app.data.map.OfflineMapCoverage
++import ru.dikora.app.data.map.OfflineMapState
++import ru.dikora.app.ui.theme.DikoraTokens
++import java.io.File
++
++/** An explicitly opened debug preview; does not become an active installed map. */
++@OptIn(ExperimentalLayoutApi::class)
++@Composable
++internal fun BundledChukotkaDetail(
++    regionId: String?,
++    foundPlace: BundledPlace?,
++    userMapRequested: Boolean,
++    overview: @Composable () -> Unit,
++) {
++    val choices = BundledChukotkaPilot.choices(
++        BuildConfig.DEBUG, BuildConfig.APPLICATION_ID, regionId, starterAvailable = true,
++        userMapRequested = userMapRequested,
++        foundPlace = foundPlace?.coordinates?.let { BundledChukotkaPilot.Point(it.latitude, it.longitude) },
++    )
++    if (choices.isEmpty()) {
++        overview()
++        return
++    }
++    val context = LocalContext.current.applicationContext
