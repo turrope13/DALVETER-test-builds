@@ -1,0 +1,193 @@
+name: DALVETER internal bundled Mapsforge road pixels
+on:
+  push:
+    branches: ['dot/chukotka-vector-device-20261219']
+    paths: ['.github/workflows/test-chukotka-vector-device.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dalveter-chukotka-vector-device
+  cancel-in-progress: false
+
+jobs:
+  offline-vector:
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/dot/chukotka-vector-device-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 47
+    env:
+      SOURCE_SHA: '9e49c54cab6221153333bf6e62e6b834afd32909'
+      SOURCE_TREE: '0d4f95119f9e9daf6afae99a9005a82259073f97'
+      DALVETER_CI_MAVEN_MIRROR: '1'
+    steps:
+      - name: Fetch candidate patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: control
+          persist-credentials: false
+      - name: Fetch exact public source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: turrope13/DALVETER
+          ref: 9e49c54cab6221153333bf6e62e6b834afd32909
+          path: candidate
+          persist-credentials: false
+      - name: Check exact source and patches
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          patch=../control/candidates/usability-weatherpilot-combined-9e49.patch
+          echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 973bfa04fdc023965fb03fba4eee52c789ce3d86
+          supplement=../control/candidates/quiet-home-field-icons-v2-weather-birds.patch
+          echo "5fb9833d81885b9c376119546b0d263ba25e7c35150a3c615f0513e0526ed6d5  $supplement" | sha256sum -c
+          git apply --index --whitespace=error-all "$supplement"
+          test "$(git write-tree)" = b3c01beee3fefb32a21e91e0b886ab7adf214137
+          fix=../control/candidates/online-map-import-fix.patch
+          echo "f025e74a09061c8cf72e4f811e5c0b03e11a98ecd3f203d4d68e501e4cf26fba  $fix" | sha256sum -c
+          git apply --index --whitespace=error-all "$fix"
+          test "$(git write-tree)" = e28c105baf3af4f8f76734962e6dec24032b96f6
+          russia=../control/candidates/russia-launch-repair.patch
+          echo "5131b55656891b8f3c26a128c62a94033fac4801186ddbae7f8a5d50669f6e31  $russia" | sha256sum -c
+          git apply --index --whitespace=error-all "$russia"
+          test "$(git write-tree)" = 74865c91dad870959ff3f9f2afbe1711e6fa75a1
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            echo "$hash  $patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'REGIONS'
+          e09dd80a52a1bbb8e42333f05f78da406d5f8afe6165e6770cf4a3ac843e1833 region-selection-onboarding.patch
+          cdf6b3dd52eea5a205d9a5e6d137e94a6b7ceefdbdb0a41f4105d960d137724b weather-from-chosen-region.patch
+          56f89f2f24d758f8371817697da063ea04b0c2087125b2ba8c030d285a2e8ca7 weather-public-centers-addon.patch
+          e8de3cb897ad6d51dc2e73638f2ceaf5cc0c922f7f683b83210ddf6f6aed5052 map-offline-place-search.patch
+          REGIONS
+          test "$(git write-tree)" = 00e7685639a5862c825219cbc057254a8c213223
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            echo "$hash  $patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'NEXT'
+          37c273ac6a5e4a79739823a9930b6a93d269dbd45f82c307a33b955e2d9dc8bb encyclopedia-fish-v39.patch
+          0d0314a2ad54d7b23b7c0da0f4e601730625e403b600fde80f2aa5943c358b1f map-search-field-test.patch
+          NEXT
+          test "$(git write-tree)" = c43ed07b80334ab345d92da9ac88e36ed2c9b450
+          patch=../control/candidates/map-inline-place-search.patch
+          echo "05ff8289af239de5b320f537663611e690b58dadf53f03cd6f4a682ee6bd5986  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 32fe34fc465d2c9ade0c7656f8a044a2888485fd
+          patch=../control/candidates/forecast-display-clock-fix.patch
+          echo "2abb48fa9666df4de54e58263596ff80da247082ca2c266b4d535ae00d89bd02  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = ba8d0bea86d6a7db5ac41f37397555110223571e
+          patch=../control/candidates/ai-qwen-first-use.patch
+          echo "519ef4fba460633c8e05103486acaef31efa31ca6d0249b35821445037d96264  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 5cc429ea305e6ef75a4c7ff0b5a979a4b9085071
+          git diff --check && git diff --cached --check
+          quiet=../control/candidates/weather-measurements-first-5cc429ea.patch
+          echo "6c5a47c6bd83295295739509a184eab7b3e53f880968f6c74129ee083e6f7aa4  $quiet" | sha256sum -c
+          git apply --index --whitespace=error-all "$quiet"
+          test "$(git write-tree)" = 9b1dacb2629e1e76dc6c3404750dd018207977c3
+          git diff --cached --check
+      - name: Validate full ODbL database fixtures and compile diagnostic only
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          mkdir -p ../evidence
+          data=../control/candidates/chukotka-detail-open-odbl.patch
+          echo "5e6e75e82a1949bdd9fa260db5104337f04742bd2bc28f3b69ed8d9694740c6d  $data" | sha256sum -c
+          git apply --index --whitespace=error-all "$data"
+          test "$(git write-tree)" = eb19015fb4f47cc225592c5657752855978b56e3
+          git write-tree > ../evidence/product-tree.txt
+          witness=../control/scripts/chukotka-vector-device/test-only-road-layer-witness.patch
+          echo "25444833b21f48dc383f4c37180c77779416f22e0505d17851c2b8cb818b4ded  $witness" | sha256sum -c
+          git apply --index --whitespace=error-all "$witness"
+          test "$(git write-tree)" = 08d4b74bf0d5223ec5b37f2551f8e89e582c0fda
+          git write-tree > ../evidence/diagnostic-tree.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("app/build.gradle.kts")
+          text=p.read_text()
+          marker='    namespace = "ru.dikora.app"\n'
+          assert text.count(marker)==1
+          p.write_text(text.replace(marker, marker+'    buildTypes { getByName("debug") { applicationIdSuffix = ".chukotkapilot" } }\n',1))
+          PY
+          test "$(git diff --name-only)" = "app/build.gradle.kts"
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false :app:assembleDebug
+          sha256sum app/build/outputs/apk/debug/app-debug.apk > ../evidence/diagnostic-apk.sha256
+      - name: Boot Android 35 and install the verified APK
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          printf '%s\n' "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          sdkmanager --sdk_root="$ANDROID_HOME" --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          emulator -accel-check
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/dalveter-smoke-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager create avd --force --name dalveter-test --path "$ANDROID_AVD_HOME/dalveter-test.avd" --package 'system-images;android-35;google_apis;x86_64' <<< 'no'
+          test -s "$ANDROID_AVD_HOME/dalveter-test.ini"
+          emulator -list-avds | grep -Fx dalveter-test
+          nohup emulator -avd dalveter-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 -cores 2 > evidence/emulator.log 2>&1 < /dev/null &
+          emulator_pid=$!
+          adb start-server
+          end=$((SECONDS+400))
+          until [[ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= end )); then
+              tail -80 evidence/emulator.log || true
+              exit 1
+            fi
+            sleep 5
+          done
+          adb shell input keyevent 82
+          adb shell wm size 1080x2400
+          adb shell wm density 440
+          adb install candidate/app/build/outputs/apk/debug/app-debug.apk
+          adb shell getprop ro.build.version.sdk | tr -d '\r' > evidence/api.txt
+          grep -Fx 35 evidence/api.txt
+      - name: Prepare disposable Unicode input and evidence dependencies
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -c 'from PIL import Image; import numpy' || { sudo apt-get -qq update; sudo apt-get -qq install -y --no-install-recommends python3-pil python3-numpy; }
+          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          p="$GITHUB_WORKSPACE/control/scripts/chukotka-vector-device"
+          test -x "$bt/d8"
+          dir="$(mktemp -d)"
+          cd "$dir"
+          mkdir -p classes dex
+          cp "$p/SearchInput.java" .
+          cp "$p/SearchInput-manifest.xml" AndroidManifest.xml
+          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$sdk" -d classes SearchInput.java
+          jar cf probe.jar -C classes .
+          "$bt/d8" --lib "$sdk" --min-api 26 --output dex probe.jar
+          "$bt/aapt" package -f -M AndroidManifest.xml -I "$sdk" -F probe-unsigned.apk
+          zip -q -j probe-unsigned.apk dex/classes.dex
+          "$bt/zipalign" 4 probe-unsigned.apk probe-aligned.apk
+          keytool -genkeypair -keystore probe-signing.p12 -storetype PKCS12 -storepass test-only-probe -keypass test-only-probe -alias probe -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Isolated CI probe'
+          "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
+          "$bt/apksigner" verify probe.apk
+          adb install probe.apk
+      - name: Verify the three bundled road areas without a download or picker
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          p=control/scripts/chukotka-vector-device
+          cp "$p/OPEN-MAP-DATA.md" evidence/
+          timeout 820 /usr/bin/python3 -B "$p/accept_bundled.py" --serial emulator-5554 --out evidence/session --disposable --cold --outside
+      - name: Save diagnostic evidence, never upload packages
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DALVETER-Mapsforge-Android35-evidence
+          path: evidence/
+          retention-days: 1
+          if-no-files-found: warn
