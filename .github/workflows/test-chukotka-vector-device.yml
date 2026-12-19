@@ -135,6 +135,9 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           avdmanager create avd --force --name dalveter-test --path "$ANDROID_AVD_HOME/dalveter-test.avd" --package 'system-images;android-35;google_apis;x86_64' <<< 'no'
           test -s "$ANDROID_AVD_HOME/dalveter-test.ini"
+          cfg="$ANDROID_AVD_HOME/dalveter-test.avd/config.ini"
+          sed -i -E '/^hw\.lcd\.(width|height|density)\s*=/d' "$cfg"
+          printf '%s\n' 'hw.lcd.width=1080' 'hw.lcd.height=2400' 'hw.lcd.density=440' >> "$cfg"
           emulator -list-avds | grep -Fx dalveter-test
           nohup emulator -avd dalveter-test -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 -cores 2 > evidence/emulator.log 2>&1 < /dev/null &
           emulator_pid=$!
@@ -148,15 +151,16 @@ jobs:
             sleep 5
           done
           adb shell input keyevent 82
-          adb shell wm size 1080x2400
-          adb shell wm density 440
           adb install candidate/app/build/outputs/apk/debug/app-debug.apk
           adb shell getprop ro.build.version.sdk | tr -d '\r' > evidence/api.txt
           grep -Fx 35 evidence/api.txt
       - name: Prepare disposable Unicode input and evidence dependencies
         run: |
           set -euo pipefail
-          /usr/bin/python3 -c 'from PIL import Image; import numpy' || { sudo apt-get -qq update; sudo apt-get -qq install -y --no-install-recommends python3-pil python3-numpy; }
+          if ! /usr/bin/python3 -c 'from PIL import Image; import numpy' 2>/dev/null; then
+            sudo apt-get -qq update; sudo apt-get -qq install -y --no-install-recommends python3-pil python3-numpy
+          fi
+          /usr/bin/python3 -c 'from PIL import Image; import numpy'
           sdk="$ANDROID_HOME/platforms/android-35/android.jar"
           bt="$ANDROID_HOME/build-tools/35.0.0"
           p="$GITHUB_WORKSPACE/control/scripts/chukotka-vector-device"
@@ -182,6 +186,10 @@ jobs:
           set -euo pipefail
           p=control/scripts/chukotka-vector-device
           cp "$p/OPEN-MAP-DATA.md" evidence/
+          adb shell wm size 1080x2400
+          adb shell wm density 440
+          adb shell wm size > evidence/display-before.txt
+          adb shell wm density >> evidence/display-before.txt
           timeout 820 /usr/bin/python3 -B "$p/accept_bundled.py" --serial emulator-5554 --out evidence/session --disposable --cold --outside
       - name: Save diagnostic evidence, never upload packages
         if: always()
