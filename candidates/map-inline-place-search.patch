@@ -1,0 +1,130 @@
+diff --git a/app/src/main/java/ru/dikora/app/ui/map/BundledPlaceSearchDialog.kt b/app/src/main/java/ru/dikora/app/ui/map/BundledPlaceSearchDialog.kt
+index e553b76..3aec3c5 100644
+--- a/app/src/main/java/ru/dikora/app/ui/map/BundledPlaceSearchDialog.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/BundledPlaceSearchDialog.kt
+@@ -4,9 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.heightIn
+-import androidx.compose.foundation.lazy.LazyColumn
+-import androidx.compose.foundation.lazy.items
+-import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.OutlinedTextField
+ import androidx.compose.material3.Text
+@@ -27,7 +24,7 @@ import java.util.Locale
+ internal data class BundledPlace(val id: String, val name: String, val area: String, val coordinates: PlaceCoordinates)
+ 
+ @Composable
+-internal fun BundledPlaceSearchDialog(onDismiss: () -> Unit, onSelect: (BundledPlace) -> Unit) {
++internal fun BundledPlaceSearchPanel(onDismiss: () -> Unit, onSelect: (BundledPlace) -> Unit) {
+     val context = LocalContext.current
+     var query by rememberSaveable { mutableStateOf("") }
+     var places by remember { mutableStateOf<List<BundledPlace>?>(null) }
+@@ -62,35 +59,27 @@ internal fun BundledPlaceSearchDialog(onDismiss: () -> Unit, onSelect: (BundledP
+         if (needle.length < 2) emptyList()
+         else places.orEmpty().asSequence().filter { normalize(it.name).contains(needle) }
+             .sortedWith(compareByDescending<BundledPlace> { normalize(it.name).startsWith(needle) }.thenBy { it.name })
+-            .take(16).toList()
++            .take(6).toList()
+     }
+-    AlertDialog(
+-        onDismissRequest = onDismiss,
+-        title = { Text("Найти населённый пункт") },
+-        text = {
+-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-                OutlinedTextField(query, { query = it.take(80) }, label = { Text("Название") },
+-                    singleLine = true, modifier = Modifier.fillMaxWidth().testTag("bundled-place-query"))
+-                when {
+-                    failed -> Text("Офлайн-справочник недоступен.")
+-                    places == null -> Text("Открываем офлайн-справочник…")
+-                    normalize(query).length < 2 -> Text("Введите не менее двух букв.")
+-                    found.isEmpty() -> Text("В офлайн-справочнике не найдено.")
+-                    else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+-                        items(found, key = { it.id }) { place ->
+-                            TextButton(onClick = { onSelect(place) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+-                                Column(Modifier.fillMaxWidth()) {
+-                                    Text(place.name)
+-                                    Text(String.format(Locale.ROOT, "%.2f°, %.2f°", place.coordinates.latitude,
+-                                        place.coordinates.longitude), style = MaterialTheme.typography.bodySmall)
+-                                }
+-                            }
+-                        }
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
++        OutlinedTextField(query, { query = it.take(80) }, label = { Text("Название населённого пункта") },
++            singleLine = true, modifier = Modifier.fillMaxWidth().testTag("bundled-place-query"))
++        when {
++            failed -> Text("Офлайн-справочник недоступен.")
++            places == null -> Text("Открываем офлайн-справочник…")
++            normalize(query).length < 2 -> Text("Введите не менее двух букв.")
++            found.isEmpty() -> Text("В офлайн-справочнике не найдено.")
++            else -> found.forEach { place ->
++                TextButton(onClick = { onSelect(place) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
++                    Column(Modifier.fillMaxWidth()) {
++                        Text(place.name)
++                        Text(String.format(Locale.ROOT, "%.2f°, %.2f°", place.coordinates.latitude,
++                            place.coordinates.longitude), style = MaterialTheme.typography.bodySmall)
+                     }
+                 }
+-                Text("Выборка Natural Earth", style = MaterialTheme.typography.bodySmall)
+             }
+-        },
+-        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+-    )
++        }
++        Text("Выборка Natural Earth", style = MaterialTheme.typography.bodySmall)
++        TextButton(onClick = onDismiss) { Text("Скрыть поиск") }
++    }
+ }
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
+index 60fa43f..0f13bdb 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
+@@ -162,7 +162,7 @@ import ru.dikora.app.ui.map.OnlineRasterBasemapProvider
+ import ru.dikora.app.ui.map.MapsforgeBasemapProvider
+ import ru.dikora.app.ui.map.StarterBasemapOverview
+ import ru.dikora.app.ui.map.BundledPlace
+-import ru.dikora.app.ui.map.BundledPlaceSearchDialog
++import ru.dikora.app.ui.map.BundledPlaceSearchPanel
+ import ru.dikora.app.ui.map.MapOnlinePrivacyNotice
+ import ru.dikora.app.ui.map.MapScaleBar
+ import ru.dikora.app.ui.map.MapCompass
+@@ -626,6 +626,20 @@ fun PlacesScreen(
+             }
+         }
+ 
++        if (showPlaceSearch) item(key = "bundled-place-search") {
++            BundledPlaceSearchPanel(
++                onDismiss = { showPlaceSearch = false },
++                onSelect = { hit ->
++                    showPlaceSearch = false
++                    showMapOverview = true
++                    foundBundledPlace = hit
++                    if (viewportReady && mapProvider.availability is MapBasemapAvailability.Available) {
++                        centerMapAt(hit.coordinates, 12)
++                    }
++                },
++            )
++        }
++
+         if (showMapOverview) {
+             item {
+                 Column(verticalArrangement = Arrangement.spacedBy(DikoraTokens.spaceSmall)) {
+@@ -1024,17 +1038,6 @@ fun PlacesScreen(
+         if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) requestMapGps()
+         else mapGpsPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+     }, gpsBusy = mapGpsBusy, gpsMessage = mapGpsMessage) { showConnectDevices = false }
+-    if (showPlaceSearch) BundledPlaceSearchDialog(
+-        onDismiss = { showPlaceSearch = false },
+-        onSelect = { hit ->
+-            showPlaceSearch = false
+-            showMapOverview = true
+-            foundBundledPlace = hit
+-            if (viewportReady && mapProvider.availability is MapBasemapAvailability.Available) {
+-                centerMapAt(hit.coordinates, 12)
+-            }
+-        },
+-    )
+     if (showRoutes) RouteStudioDialog((loadResult as? PlaceLoadResult.Success)?.places.orEmpty()) { showRoutes = false }
+     if (showEditor) {
+         PlaceEditorDialog(
