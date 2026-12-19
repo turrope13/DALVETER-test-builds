@@ -1,0 +1,148 @@
+diff --git a/app/src/main/assets/knowledge/catalog-v1.json b/app/src/main/assets/knowledge/catalog-v1.json
+index 1263c62..cc15224 100644
+--- a/app/src/main/assets/knowledge/catalog-v1.json
++++ b/app/src/main/assets/knowledge/catalog-v1.json
+@@ -1,5 +1,5 @@
+ {
+-  "revision": 39,
++  "revision": 40,
+   "articles": [
+     {
+       "id": "fish-perch-eu",
+@@ -14964,6 +14964,136 @@
+           "sourceUrl": "https://www.ibpn.ru/barbatula-toni"
+         }
+       ]
++    },
++    {
++      "id": "bird-horned-puffin",
++      "title": "Ипатка",
++      "category": "BIRDS",
++      "summary": "Морская птица с массивным клювом; в летнем наряде тёмный верх контрастирует с белой нижней стороной.",
++      "body": "У взрослой ипатки в летнем наряде щёки светлые, а над глазом бывает виден небольшой кожистый вырост. Клюв крупный, оранжево-жёлтый. В осеннем и зимнем оперении лицо сереет; яркость клюва зависит и от возраста. Для наблюдения учитывайте окраску лица вместе с формой клюва.",
++      "regionalNotes": "Заповедник «Магаданский» приводит вид для скалистых побережий Охотского моря. Это региональный пример, а не полный ареал.",
++      "seasonalNotes": "Вне летнего наряда окраска головы и основания клюва меняется.",
++      "sourceTitle": "Заповедник «Магаданский» — справочник птиц",
++      "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=45",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Fratercula corniculata",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=45"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=45"
++        }
++      ]
++    },
++    {
++      "id": "bird-spectacled-guillemot",
++      "title": "Очковый чистик",
++      "category": "BIRDS",
++      "summary": "Морская птица с тёмным клювом и заметным светлым пятном вокруг глаза.",
++      "body": "Летом оперение очкового чистика преимущественно тёмное, а вокруг глаза выделяется белое пятно. Лапы красные, клюв прямой. Сопоставляйте рисунок лица и силуэт: издали мелкие детали не всегда различимы.",
++      "regionalNotes": "Институт биологических проблем Севера ДВО РАН описывает присутствие вида на северо-востоке России, в регионе Охотского моря.",
++      "seasonalNotes": "На сезонных перемещениях держится в прибрежных морских водах; конкретные сроки для всей России не приводятся.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области",
++      "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Cepphus carbo",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/cepphus-carbo"
++        }
++      ]
++    },
++    {
++      "id": "bird-grey-tailed-tattler",
++      "title": "Сибирский пепельный улит",
++      "category": "BIRDS",
++      "summary": "Кулик с пепельно-серым верхом, светлой полосой над глазом и сравнительно короткими жёлтыми ногами.",
++      "body": "Клюв у этого кулика длинный и тёмный. На груди и боках бывает заметен поперечный рисунок; низ туловища светлее верха. При сравнении с другими куликами смотрите на ноги, клюв и рисунок оперения вместе.",
++      "regionalNotes": "ИБПС ДВО РАН отмечает вид в Чукотке, Корякии, на Камчатке и в горных районах северо-востока России. Это примеры, не границы ареала.",
++      "seasonalNotes": "В сезон перемещений встречается не только у горных рек, но и на каменистых морских берегах.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области (название Heteroscelus brevipes)",
++      "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "CHUKOTKA",
++        "KAMCHATKA",
++        "FAR_EAST"
++      ],
++      "scientificName": "Tringa brevipes",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/heteroscelus-brevipes"
++        }
++      ]
++    },
++    {
++      "id": "bird-brant-goose",
++      "title": "Чёрная казарка",
++      "category": "BIRDS",
++      "summary": "Небольшой тёмный гусь; у взрослых птиц на шее заметна белая отметина.",
++      "body": "У чёрной казарки тёмные голова и шея, чёрные ноги и клюв. Белая отметина на шее хорошо видна у взрослых, но у молодых её может не быть. Один цветовой признак или размер не дают уверенного определения.",
++      "regionalNotes": "По сводке ИБПС ДВО РАН, в Магаданской области вид встречается во время миграций, главным образом в приморской полосе. Это региональный пример.",
++      "seasonalNotes": "В этой части Дальнего Востока наблюдения связаны с перелётами; сроки и численность здесь не оцениваются.",
++      "sourceTitle": "ИБПС ДВО РАН — птицы Магаданской области",
++      "sourceUrl": "https://birds.ibpn.ru/branta-bernicla",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 40,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Branta bernicla",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/branta-bernicla"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://birds.ibpn.ru/branta-bernicla"
++        }
++      ]
+     }
+   ]
+ }
