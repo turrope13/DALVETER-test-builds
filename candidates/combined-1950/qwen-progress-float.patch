@@ -1,0 +1,42 @@
+--- a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+@@ -709,6 +709,9 @@
+     )
+ }
+ 
++internal fun formatAiModelDownloadProgress(percent: Int, downloadedMib: Float, speed: String): String =
++    "Загрузка: %d%% (%.1f / 468.6 МБ) · %s".format(java.util.Locale.ROOT, percent, downloadedMib, speed)
++
+ @Composable
+ private fun AiProviderSettingsDialog(
+     preferences: AiPreferences?,
+@@ -815,7 +818,7 @@
+                             verticalAlignment = Alignment.CenterVertically
+                         ) {
+                             Text(
+-                                "Загрузка: $downloadPercent% (%.1f / 468.6 МБ) · %s".format(java.util.Locale.ROOT, currentMb, speedStr),
++                                formatAiModelDownloadProgress(downloadPercent, currentMb, speedStr),
+                                 style = MaterialTheme.typography.labelSmall
+                             )
+                             TextButton(
+--- a/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt
+@@ -5,6 +5,18 @@
+ import ru.dikora.app.data.ai.AiPreferences
+ 
+ class AiModelDownloadAdmissionTest {
++    @Test fun downloadProgressRendersLiteralPercentAtStartAndDuringTransfer() {
++        assertEquals(
++            "Загрузка: 0% (0.0 / 468.6 МБ) · подключение...",
++            formatAiModelDownloadProgress(0, 0f, "подключение..."),
++        )
++        assertEquals(
++            "Загрузка: 57% (267.1 / 468.6 МБ) · 1.50 МБ/с",
++            formatAiModelDownloadProgress(57, 267.1f, "1.50 МБ/с"),
++        )
++        assertTrue(formatAiModelDownloadProgress(100, 468.6f, "2.00 МБ/с").startsWith("Загрузка: 100%"))
++    }
++
+     @Test fun defaultWifiOnlyUnknownNeverStartsFakeDownloadOrChangesPolicy() {
+         val settings = AiPreferences()
+         assertTrue(settings.downloadOverWifiOnly)
