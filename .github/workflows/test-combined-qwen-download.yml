@@ -195,7 +195,7 @@ jobs:
           adb shell svc data disable
           adb shell svc wifi enable
           timeout 650 python3 -B "$RUNNER_TEMP/dv-acceptance/check_qwen_download.py" --serial emulator-5554 --pkg ru.dikora.app.acceptancepilot --out evidence/model-ui
-      - name: Verify a real Qwen reply offline from the same Android UI
+      - name: Verify and capture the attributed offline reply in the same Android UI
         timeout-minutes: 6
         run: |
           set -euo pipefail
