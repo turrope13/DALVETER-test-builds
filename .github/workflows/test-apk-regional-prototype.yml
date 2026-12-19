@@ -87,6 +87,10 @@ jobs:
           0d0314a2ad54d7b23b7c0da0f4e601730625e403b600fde80f2aa5943c358b1f map-search-field-test.patch
           NEXT
           test "$(git write-tree)" = c43ed07b80334ab345d92da9ac88e36ed2c9b450
+          patch=../control/candidates/map-inline-place-search.patch
+          echo "05ff8289af239de5b320f537663611e690b58dadf53f03cd6f4a682ee6bd5986  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 32fe34fc465d2c9ade0c7656f8a044a2888485fd
           git diff --check && git diff --cached --check
       - name: Build with Android SDK 35
         working-directory: candidate
