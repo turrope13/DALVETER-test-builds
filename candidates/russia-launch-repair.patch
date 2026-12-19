@@ -1,0 +1,179 @@
+diff --git a/app/src/main/assets/knowledge/catalog-v1.json b/app/src/main/assets/knowledge/catalog-v1.json
+index 0be8f09..3edf7db 100644
+--- a/app/src/main/assets/knowledge/catalog-v1.json
++++ b/app/src/main/assets/knowledge/catalog-v1.json
+@@ -1,5 +1,5 @@
+ {
+-  "revision": 37,
++  "revision": 38,
+   "articles": [
+     {
+       "id": "fish-perch-eu",
+@@ -14804,6 +14804,70 @@
+           "sourceUrl": "https://pt-zapovednik.ru/picoides-tridactylus/"
+         }
+       ]
++    },
++    {
++      "id": "bird-eurasian-wryneck",
++      "title": "Вертишейка",
++      "category": "BIRDS",
++      "summary": "Небольшая птица из семейства дятловых с подвижной шеей и волнообразным полётом.",
++      "body": "У вертишейки по два пальца направлены вперёд и назад. В отличие от многих дятлов, она занимает готовые дупла, а не выдалбливает их сама. Питается прежде всего муравьями и их куколками. Для наблюдения достаточно записать несколько видимых признаков; не пытайтесь тревожить птицу у дупла.",
++      "regionalNotes": "Буреинский государственный заповедник описывает вид для речных долин и предгорий Хабаровского края. Это один региональный пример, а не полный ареал.",
++      "seasonalNotes": "Вертишейка перелётная; сроки встреч на одном участке нельзя переносить на всю Россию.",
++      "sourceTitle": "Государственный природный заповедник «Буреинский»",
++      "sourceUrl": "https://zapbureya.ru/news/neobychnyj-dyatel-vertishejka/",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 38,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Jynx torquilla",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://zapbureya.ru/news/neobychnyj-dyatel-vertishejka/"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://zapbureya.ru/news/neobychnyj-dyatel-vertishejka/"
++        }
++      ]
++    },
++    {
++      "id": "bird-siberian-jay",
++      "title": "Кукша",
++      "category": "BIRDS",
++      "summary": "Таёжная птица с буровато-серыми спиной и грудью, рыжими боками и надхвостьем.",
++      "body": "У кукши сдержанная буровато-серая окраска верха, на которой выделяются рыжие бока и перья у основания хвоста. Полезно сопоставить окраску с силуэтом и обстановкой: один рыжий участок оперения вид не подтверждает. Голос иногда включает звуки, похожие на голоса других птиц, поэтому только на слух вывод делать не стоит.",
++      "regionalNotes": "Заповедник «Магаданский» включает кукшу в свой региональный справочник и связывает её с таёжными местообитаниями. Карточка не описывает полный ареал.",
++      "seasonalNotes": "В региональном справочнике вид описан как оседлый; зимой птицы могут подлетать к посёлкам.",
++      "sourceTitle": "Заповедник «Магаданский» — региональный справочник, с. 55 PDF",
++      "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=55",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 38,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Perisoreus infaustus",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=55"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=55"
++        }
++      ]
+     }
+   ]
+ }
+diff --git a/app/src/main/java/ru/dikora/app/data/map/MapViewportIdentity.kt b/app/src/main/java/ru/dikora/app/data/map/MapViewportIdentity.kt
+index d817d43..395c459 100644
+--- a/app/src/main/java/ru/dikora/app/data/map/MapViewportIdentity.kt
++++ b/app/src/main/java/ru/dikora/app/data/map/MapViewportIdentity.kt
+@@ -16,5 +16,5 @@ internal fun initialOnlineMapViewport(
+     contextualCenter: PlaceCoordinates?,
+ ): MapViewport = onlineMapViewport(
+     commanded ?: saved ?: contextualCenter?.let { MapViewport(it, zoom = 14) }
+-        ?: MapViewport(PlaceCoordinates(55.7558, 37.6173), zoom = 11),
++        ?: MapViewport(PlaceCoordinates(70.0, 105.5), zoom = 1),
+ )
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/PlannerScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/PlannerScreen.kt
+index 88cacb1..57d6ed5 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/PlannerScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/PlannerScreen.kt
+@@ -952,6 +952,7 @@ private fun PlannerSectionSelector(
+             PlannerWorkspaceSection.entries.forEach { section ->
+                 DropdownMenuItem(
+                     text = { Text("${section.label} · ${countLabel(section)}") },
++                    modifier = Modifier.testTag("planner-section-option-${section.name}"),
+                     enabled = section != PlannerWorkspaceSection.FAVORITES || favoriteEnabled,
+                     onClick = { expanded = false; onSelect(section) },
+                 )
+diff --git a/app/src/test/java/ru/dikora/app/DalveterLaunchTest.kt b/app/src/test/java/ru/dikora/app/DalveterLaunchTest.kt
+index 77148c0..437f509 100644
+--- a/app/src/test/java/ru/dikora/app/DalveterLaunchTest.kt
++++ b/app/src/test/java/ru/dikora/app/DalveterLaunchTest.kt
+@@ -75,8 +75,11 @@ class DalveterLaunchTest {
+         compose.onNodeWithText("Путешествия и подготовка к выездам").assertExists()
+         val section = compose.onNodeWithTag("planner-section-trigger")
+         section.assertIsDisplayed().assertHeightIsAtLeast(androidx.compose.ui.unit.Dp(48f)).performClick()
+-        compose.onNodeWithText("Все планы ·", substring = true).performClick()
+-        section.assert(hasText("Раздел: Все планы", substring = true))
++        compose.waitUntil(5_000) {
++            compose.onAllNodesWithTag("planner-section-option-CALENDAR").fetchSemanticsNodes().isNotEmpty()
++        }
++        compose.onNodeWithTag("planner-section-option-CALENDAR").assertIsDisplayed().performClick()
++        section.assert(hasText("Раздел: Календарь", substring = true))
+         compose.waitUntil(15_000) { compose.onAllNodesWithText("Мои путешествия").fetchSemanticsNodes().isNotEmpty() }
+         compose.onNodeWithText("Всего планов").assertDoesNotExist()
+         capture("planner-compact")
+diff --git a/research/reports/2026-12-19_BIRDS_CATALOG_002.md b/research/reports/2026-12-19_BIRDS_CATALOG_002.md
+new file mode 100644
+index 0000000..4bd6888
+--- /dev/null
++++ b/research/reports/2026-12-19_BIRDS_CATALOG_002.md
+@@ -0,0 +1,8 @@
++# Каталог DALVETER: вертишейка и кукша
++
++База e28c105baf3af4f8f76734962e6dec24032b96f6. Существующие статьи, включая оляпку и трёхпалого дятла, не изменены. ID, русские и научные названия проверены на дубли. Фото, аудио и координаты не добавлялись.
++
++- [Вертишейка — государственный заповедник «Буреинский»](https://zapbureya.ru/news/neobychnyj-dyatel-vertishejka/): научное название, характер движения, строение пальцев, питание, перелётность и присутствие в региональной фауне.
++- [Кукша — заповедник «Магаданский», региональный справочник, страница 55 PDF](https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=55): научное название, основные признаки, тайга, подражание голосам и оседлость.
++
++Статус «Проверен частично»: это не полный ареал, не правовой статус и не подтверждение вида по одному признаку. Офлайн-аудит: 0 ошибок целостности; отображение на Android не проверялось.
+diff --git a/scripts/local/MapViewportRecordChecks.kt b/scripts/local/MapViewportRecordChecks.kt
+index 13bea6b..b4573a5 100644
+--- a/scripts/local/MapViewportRecordChecks.kt
++++ b/scripts/local/MapViewportRecordChecks.kt
+@@ -1,6 +1,7 @@
+ package ru.dikora.app.data.map
+ 
+ import ru.dikora.app.data.PlaceCoordinates
++import ru.dikora.app.ui.map.OnlineMapProjection
+ 
+ fun main() {
+     var count = 0
+@@ -73,10 +74,15 @@ fun main() {
+         check(MapViewportRecord.decode("b", requireNotNull(MapViewportRecord.encode("b", b))) == b)
+         check(onlineMapViewport(b) == b.copy(zoom = 19, rotationDegrees = 0f))
+     }
+-    test("online first detail uses Moscow only without existing camera or user context") {
+-        val centralMoscow = MapViewport(PlaceCoordinates(55.7558, 37.6173), 11)
++    test("online first view frames Russia across the date line without user context") {
++        val russiaOverview = MapViewport(PlaceCoordinates(70.0, 105.5), 1)
+         val contextCenter = PlaceCoordinates(59.9343, 30.3351)
+-        check(initialOnlineMapViewport(null, null, null) == centralMoscow)
++        check(initialOnlineMapViewport(null, null, null) == russiaOverview)
++        val center = OnlineMapProjection.project(russiaOverview.center.latitude, russiaOverview.center.longitude, 1)
++        for ((lat, lon) in listOf(41.0 to 19.5, 82.2 to -168.5)) {
++            val edge = OnlineMapProjection.relative(OnlineMapProjection.project(lat, lon, 1), center, 1)
++            check(kotlin.math.abs(edge.x) < 144 && kotlin.math.abs(edge.y) < 120)
++        }
+         check(initialOnlineMapViewport(null, null, contextCenter) == MapViewport(contextCenter, 14))
+         check(initialOnlineMapViewport(null, a, contextCenter) == onlineMapViewport(a))
+         check(initialOnlineMapViewport(b, a, contextCenter) == onlineMapViewport(b))
+diff --git a/scripts/local/check-map-viewport-record.sh b/scripts/local/check-map-viewport-record.sh
+index 6a739dc..e3a6810 100644
+--- a/scripts/local/check-map-viewport-record.sh
++++ b/scripts/local/check-map-viewport-record.sh
+@@ -4,5 +4,5 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
+ src="$root/app/src/main/java/ru/dikora/app/data"
+ scratch=$(mktemp -d)
+ trap 'rm -rf -- "$scratch"' EXIT
+-kotlinc -jvm-target 17 "$src/PlaceCoordinates.kt" "$src/map/MapViewport.kt" "$src/map/MapViewportIdentity.kt" "$src/map/MapViewportRecord.kt" "$root/scripts/local/MapViewportRecordChecks.kt" -include-runtime -d "$scratch/checks.jar"
++kotlinc -jvm-target 17 "$src/PlaceCoordinates.kt" "$src/map/MapViewport.kt" "$src/map/MapViewportIdentity.kt" "$src/map/MapViewportRecord.kt" "$root/app/src/main/java/ru/dikora/app/ui/map/OnlineMapProjection.kt" "$root/scripts/local/MapViewportRecordChecks.kt" -include-runtime -d "$scratch/checks.jar"
+ java -jar "$scratch/checks.jar"
