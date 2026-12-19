@@ -190,6 +190,9 @@ jobs:
           adb shell wm density 440
           adb shell wm size > evidence/display-before.txt
           adb shell wm density >> evidence/display-before.txt
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
           timeout 820 /usr/bin/python3 -B "$p/accept_bundled.py" --serial emulator-5554 --out evidence/session --disposable --cold --outside
       - name: Save diagnostic evidence, never upload packages
         if: always()
