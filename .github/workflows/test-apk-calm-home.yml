@@ -1,9 +1,8 @@
 name: DALVETER calm home and expanded encyclopedia
 on:
-  workflow_run:
-    workflows: ['DALVETER integrated map, weather and assistant pilot']
-    types: [completed]
-    branches: [main]
+  push:
+    paths: ['.github/workflows/test-apk-calm-home.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -12,7 +11,7 @@ concurrency:
 
 jobs:
   native-debug-prototype:
-    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == 'bdeb4229f9231cdfd1730ff250e854b755c14e5a'
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -60,6 +59,10 @@ jobs:
           echo "5fb9833d81885b9c376119546b0d263ba25e7c35150a3c615f0513e0526ed6d5  $supplement" | sha256sum -c
           git apply --index --whitespace=error-all "$supplement"
           test "$(git write-tree)" = b3c01beee3fefb32a21e91e0b886ab7adf214137
+          fix=../control/candidates/online-map-import-fix.patch
+          echo "f025e74a09061c8cf72e4f811e5c0b03e11a98ecd3f203d4d68e501e4cf26fba  $fix" | sha256sum -c
+          git apply --index --whitespace=error-all "$fix"
+          test "$(git write-tree)" = e28c105baf3af4f8f76734962e6dec24032b96f6
           git diff --check && git diff --cached --check
       - name: Build with Android SDK 35
         working-directory: candidate
@@ -82,12 +85,12 @@ jobs:
           grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*26[.]3[.]11579264[[:space:]]*$' "$ANDROID_HOME/ndk/26.3.11579264/source.properties"
           bash scripts/ci/provision-llama-source.sh
           mkdir -p "$RUNNER_TEMP/prototype"
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.DalveterLaunchTest.homeMenuOpensOnTapAndBackReturnsToHome' :app:assembleDebug
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.DalveterLaunchTest.homeMenuOpensOnTapAndBackReturnsToHome' --tests 'ru.dikora.app.DalveterLaunchTest.allDestinationsAndBackStack' --tests 'ru.dikora.app.data.ai.AiIntelligenceCoreTest.explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries' --tests 'ru.dikora.app.ui.StarterBasemapOverviewUiTest.firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn' :app:assembleDebug
           python3 - <<'PY'
           import os
           from pathlib import Path
           from xml.etree import ElementTree as E
-          expected = {'homeMenuOpensOnTapAndBackReturnsToHome'}
+          expected = {'homeMenuOpensOnTapAndBackReturnsToHome', 'allDestinationsAndBackStack', 'explicitOfflineEncyclopediaSearchOnlyCitesCatalogEntries', 'firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn'}
           cases = [t for p in Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml') for t in E.parse(p).getroot().findall('testcase')]
           assert {c.attrib['name'].split('[')[0] for c in cases} == expected, [c.attrib['name'] for c in cases]
           assert len(cases) == len(expected) and not any(len(c) for c in cases)
