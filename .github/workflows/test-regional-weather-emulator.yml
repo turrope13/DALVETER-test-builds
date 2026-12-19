@@ -196,7 +196,9 @@ jobs:
           "$bt/aapt" package -f -M AndroidManifest.xml -I "$sdk" -F probe-unsigned.apk
           zip -q -j probe-unsigned.apk dex/classes.dex
           "$bt/zipalign" 4 probe-unsigned.apk probe-aligned.apk
-          "$bt/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --out probe.apk probe-aligned.apk
+          keytool -genkeypair -keystore probe-signing.p12 -storetype PKCS12 -storepass test-only-probe -keypass test-only-probe -alias probe -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Isolated CI probe'
+          "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
+          "$bt/apksigner" verify probe.apk
           adb install probe.apk
       - name: Choose Chukotka and request an actual forecast once
         timeout-minutes: 8
