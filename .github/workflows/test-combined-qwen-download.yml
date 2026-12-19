@@ -1,4 +1,4 @@
-name: DALVETER app-started Qwen download on combined candidate
+name: DALVETER one-build Android acceptance
 on:
   push:
     branches: ['dot/combined-qwen-download-20261219']
@@ -13,7 +13,7 @@ jobs:
   weather-source:
     if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/dot/combined-qwen-download-20261219'
     runs-on: ubuntu-24.04
-    timeout-minutes: 47
+    timeout-minutes: 50
     env:
       SOURCE_SHA: '9e49c54cab6221153333bf6e62e6b834afd32909'
       SOURCE_TREE: '0d4f95119f9e9daf6afae99a9005a82259073f97'
@@ -133,14 +133,12 @@ jobs:
           git write-tree > ../evidence/candidate-tree.txt
           grep -Fx ce61a2a982b6e33f678c6ad0677b4d2ade312512 ../evidence/candidate-tree.txt
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'ndk;26.3.11579264' 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("app/build.gradle.kts")
-          s=p.read_text()
-          anchor='android {\n'
-          assert s.count(anchor)==1 and 'applicationIdSuffix' not in s
-          p.write_text(s.replace(anchor, anchor+'    buildTypes { getByName("debug") { applicationIdSuffix = ".chukotkapilot" } }\n',1))
-          PY
+          recipe="$RUNNER_TEMP/dv-acceptance"
+          python3 -B ../control/scripts/combined-device/acceptance_recipe.py "$recipe"
+          echo "60b58d9c6b7bcbd3920005cf2e8e9c706a8edf095dfaee870bc60d57acaf5dc1  $recipe/acceptance-profile.patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$recipe/acceptance-profile.patch"
+          git write-tree > ../evidence/acceptance-tree.txt
+          grep -Fx 07dc7a61ace82722d2ca89e95df81d5666e1afef ../evidence/acceptance-tree.txt
           bash scripts/ci/provision-llama-source.sh
           # Isolate native + debug suffix compilation from earlier JVM incremental artifacts.
           bash gradlew --no-daemon --max-workers=2 :app:clean
@@ -182,23 +180,56 @@ jobs:
           adb shell getprop ro.build.version.sdk | tr -d '\r' > evidence/api.txt
           grep -Fx 35 evidence/api.txt
           adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
-      - name: Observe UI and process immediately after the single Qwen install tap
+      - name: Verify offline first launch and request one explicit public-centre forecast
+        timeout-minutes: 9
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          p="$RUNNER_TEMP/dv-acceptance"
+          dir="$(mktemp -d)"
+          cd "$dir"
+          mkdir -p classes dex
+          cp "$p/SearchInput.java" .
+          cp "$p/SearchInput-manifest.xml" AndroidManifest.xml
+          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$sdk" -d classes SearchInput.java
+          jar cf probe.jar -C classes .
+          "$bt/d8" --lib "$sdk" --min-api 26 --output dex probe.jar
+          "$bt/aapt" package -f -M AndroidManifest.xml -I "$sdk" -F probe-unsigned.apk
+          zip -q -j probe-unsigned.apk dex/classes.dex
+          "$bt/zipalign" 4 probe-unsigned.apk probe-aligned.apk
+          keytool -genkeypair -keystore probe-signing.p12 -storetype PKCS12 -storepass test-only-probe -keypass test-only-probe -alias probe -keyalg RSA -keysize 2048 -validity 2 -dname 'CN=Isolated CI probe'
+          "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
+          "$bt/apksigner" verify probe.apk
+          adb install probe.apk
+          cd "$GITHUB_WORKSPACE"
+          timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region
+      - name: Download Qwen from the same app by explicit Wi-Fi-only action
         timeout-minutes: 12
         run: |
           set -euo pipefail
           adb shell cmd connectivity airplane-mode disable
           adb shell svc data disable
           adb shell svc wifi enable
-          timeout 650 python3 -B control/scripts/combined-device/check_qwen_download.py --serial emulator-5554 --pkg ru.dikora.app.chukotkapilot --out evidence/model-ui
+          timeout 650 python3 -B "$RUNNER_TEMP/dv-acceptance/check_qwen_download.py" --serial emulator-5554 --pkg ru.dikora.app.acceptancepilot --out evidence/model-ui
+      - name: Verify a real Qwen reply offline from the same Android UI
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat
+          grep -Fx PASS_OFFLINE_APP_CHAT evidence/chat/offline-chat.txt
       - name: Upload evidence only, never APK or model
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: DALVETER-combined-real-download-evidence
+          name: DALVETER-one-build-acceptance-evidence
           path: |
             evidence/TEST-ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest.xml
             evidence/candidate-tree.txt
             evidence/api.txt
             evidence/apk.sha256
             evidence/model-ui/
+            evidence/acceptance-tree.txt
+            evidence/region/
+            evidence/chat/
           retention-days: 1
