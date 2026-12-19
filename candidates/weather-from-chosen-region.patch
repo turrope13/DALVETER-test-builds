@@ -1,0 +1,438 @@
+diff --git a/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt b/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
+index 3cf2478..d09f14d 100644
+--- a/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
++++ b/app/src/main/java/ru/dikora/app/data/weather/WeatherModels.kt
+@@ -173,6 +173,110 @@ internal enum class MetPilotCity(val label: String, private val lat: Double, pri
+         const val USER_AGENT_PREFIX = "DALVETER/1.1.0 ("
+         fun contains(location: WeatherLocation): Boolean = entries.any { city ->
+             location == city.location()
+-        }
++        } || MetRegionCenters.contains(location)
++    }
++}
++
++
++/** Offline reference settlements, not forecasts for a whole area or a device's location.
++ * Natural Earth 1:10m Populated Places (public domain); see research/MET_PUBLIC_REGION_CENTERS.md. */
++internal object MetRegionCenters {
++    data class Center(val regionId: String, val label: String, val latitude: Double, val longitude: Double) {
++        fun location() = WeatherLocation("met_region_$regionId", label,
++            latitude = latitude, longitude = longitude, lastUsedAt = 1L)
++    }
++
++    private val byRegion = mapOf(
++        "RU-AD" to Center("RU-AD", "Майкоп", 44.6099, 40.1200), // NE 1159128473
++        "RU-AL" to Center("RU-AL", "Горно-Алтайск", 51.9613, 85.9576), // NE 1159146581
++        "RU-ALT" to Center("RU-ALT", "Барнаул", 53.3549, 83.7450), // NE 1159150711
++        "RU-AMU" to Center("RU-AMU", "Благовещенск", 50.2666, 127.5333), // NE 1159149625
++        "RU-ARK" to Center("RU-ARK", "Архангельск", 64.5749, 40.5450), // NE 1159150693
++        "RU-AST" to Center("RU-AST", "Астрахань", 46.3486, 48.0549), // NE 1159149569
++        "RU-BA" to Center("RU-BA", "Уфа", 54.7919, 56.0380), // NE 1159150699
++        "RU-BEL" to Center("RU-BEL", "Белгород", 50.6299, 36.5999), // NE 1159148117
++        "RU-BRY" to Center("RU-BRY", "Брянск", 53.2599, 34.4299), // NE 1159149531
++        "RU-BU" to Center("RU-BU", "Улан-Удэ", 51.8249, 107.6249), // NE 1159149623
++        "RU-CE" to Center("RU-CE", "Грозный", 43.3186, 45.6986), // NE 1159149587
++        "RU-CHE" to Center("RU-CHE", "Челябинск", 55.1569, 61.4367), // NE 1159149561
++        "RU-CHU" to Center("RU-CHU", "Анадырь", 64.7369, 177.4749), // NE 1159150687
++        "RU-CU" to Center("RU-CU", "Чебоксары", 56.1299, 47.2500), // NE 1159146557
++        "RU-DA" to Center("RU-DA", "Махачкала", 42.9800, 47.4999), // NE 1159146589
++        "RU-IN" to Center("RU-IN", "Назрань", 43.2330, 44.7830), // NE 1159122297
++        "RU-IRK" to Center("RU-IRK", "Иркутск", 52.2846, 104.2838), // NE 1159150731
++        "RU-IVA" to Center("RU-IVA", "Иваново", 57.0100, 41.0099), // NE 1159148103
++        "RU-KAM" to Center("RU-KAM", "Петропавловск-Камчатский", 53.0619, 158.6230), // NE 1159150795
++        "RU-KB" to Center("RU-KB", "Нальчик", 43.4981, 43.6179), // NE 1159149521
++        "RU-KC" to Center("RU-KC", "Черкесск", 44.2904, 42.0600), // NE 1159137059
++        "RU-KDA" to Center("RU-KDA", "Краснодар", 45.0199, 39.0000), // NE 1159149549
++        "RU-KEM" to Center("RU-KEM", "Кемерово", 55.3399, 86.0899), // NE 1159149585
++        "RU-KGD" to Center("RU-KGD", "Калининград", 54.7000, 20.4973), // NE 1159149527
++        "RU-KGN" to Center("RU-KGN", "Курган", 55.4599, 65.3449), // NE 1159146527
++        "RU-KHA" to Center("RU-KHA", "Хабаровск", 48.4549, 135.1200), // NE 1159149653
++        "RU-KHM" to Center("RU-KHM", "Ханты-Мансийск", 61.0015, 69.0015), // NE 1159146569
++        "RU-KIR" to Center("RU-KIR", "Киров", 58.5900, 49.6699), // NE 1159149565
++        "RU-KK" to Center("RU-KK", "Абакан", 53.7036, 91.4450), // NE 1159149615
++        "RU-KL" to Center("RU-KL", "Элиста", 46.3286, 44.2087), // NE 1159148145
++        "RU-KLU" to Center("RU-KLU", "Калуга", 54.5203, 36.2700), // NE 1159137249
++        "RU-KO" to Center("RU-KO", "Сыктывкар", 61.6599, 50.8199), // NE 1159146551
++        "RU-KOS" to Center("RU-KOS", "Кострома", 57.7700, 40.9400), // NE 1159148105
++        "RU-KR" to Center("RU-KR", "Петрозаводск", 61.7813, 34.3612), // NE 1159149535
++        "RU-KRS" to Center("RU-KRS", "Курск", 51.7399, 36.1900), // NE 1159146519
++        "RU-KYA" to Center("RU-KYA", "Красноярск", 56.0159, 92.8640), // NE 1159150733
++        "RU-LEN" to Center("RU-LEN", "Гатчина", 59.5706, 30.1333), // NE 1159137151
++        "RU-LIP" to Center("RU-LIP", "Липецк", 52.6200, 39.6399), // NE 1159148109
++        "RU-MAG" to Center("RU-MAG", "Магадан", 59.5749, 150.8100), // NE 1159150749
++        "RU-ME" to Center("RU-ME", "Йошкар-Ола", 56.6353, 47.8749), // NE 1159137563
++        "RU-MO" to Center("RU-MO", "Саранск", 54.1703, 45.1800), // NE 1159137403
++        "RU-MOS" to Center("RU-MOS", "Коломна", 55.0799, 38.7849), // NE 1159128643
++        "RU-MOW" to Center("RU-MOW", "Москва", 55.7541, 37.6135), // NE 1159151585
++        "RU-MUR" to Center("RU-MUR", "Мурманск", 68.9699, 33.1000), // NE 1159150691
++        "RU-NEN" to Center("RU-NEN", "Нарьян-Мар", 67.6474, 53.0574), // NE 1159148129
++        "RU-NGR" to Center("RU-NGR", "Великий Новгород", 58.4999, 31.3300), // NE 1159146503
++        "RU-NIZ" to Center("RU-NIZ", "Нижний Новгород", 56.3349, 43.9981), // NE 1159150695
++        "RU-NVS" to Center("RU-NVS", "Новосибирск", 55.0319, 82.9580), // NE 1159150713
++        "RU-OMS" to Center("RU-OMS", "Омск", 54.9919, 73.3980), // NE 1159149579
++        "RU-ORE" to Center("RU-ORE", "Оренбург", 51.7799, 55.1100), // NE 1159149571
++        "RU-ORL" to Center("RU-ORL", "Орёл", 52.9699, 36.0699), // NE 1159148111
++        "RU-PER" to Center("RU-PER", "Пермь", 58.0019, 56.2480), // NE 1159150775
++        "RU-PNZ" to Center("RU-PNZ", "Пенза", 53.1800, 44.9999), // NE 1159149551
++        "RU-PRI" to Center("RU-PRI", "Владивосток", 43.1300, 131.9100), // NE 1159150739
++        "RU-PSK" to Center("RU-PSK", "Псков", 57.8299, 28.3299), // NE 1159149529
++        "RU-ROS" to Center("RU-ROS", "Ростов-на-Дону", 47.2365, 39.7107), // NE 1159149545
++        "RU-RYA" to Center("RU-RYA", "Рязань", 54.6199, 39.7199), // NE 1159149553
++        "RU-SA" to Center("RU-SA", "Якутск", 62.0349, 129.7350), // NE 1159150745
++        "RU-SAK" to Center("RU-SAK", "Южно-Сахалинск", 46.9649, 142.7400), // NE 1159149657
++        "RU-SAM" to Center("RU-SAM", "Самара", 53.1969, 50.1493), // NE 1159150703
++        "RU-SAR" to Center("RU-SAR", "Саратов", 51.5819, 46.0280), // NE 1159149575
++        "RU-SE" to Center("RU-SE", "Владикавказ", 43.0503, 44.6699), // NE 1159137065
++        "RU-SMO" to Center("RU-SMO", "Смоленск", 54.7826, 32.0473), // NE 1159149533
++        "RU-SPE" to Center("RU-SPE", "Санкт-Петербург", 59.9409, 30.3140), // NE 1159151291
++        "RU-STA" to Center("RU-STA", "Ставрополь", 45.0500, 41.9800), // NE 1159149523
++        "RU-SVE" to Center("RU-SVE", "Екатеринбург", 56.8519, 60.5980), // NE 1159150701
++        "RU-TA" to Center("RU-TA", "Казань", 55.7518, 49.1243), // NE 1159150705
++        "RU-TAM" to Center("RU-TAM", "Тамбов", 52.7300, 41.4300), // NE 1159146523
++        "RU-TOM" to Center("RU-TOM", "Томск", 56.4949, 84.9750), // NE 1159150685
++        "RU-TUL" to Center("RU-TUL", "Тула", 54.1999, 37.6299), // NE 1159146521
++        "RU-TVE" to Center("RU-TVE", "Тверь", 56.8599, 35.8899), // NE 1159149539
++        "RU-TY" to Center("RU-TY", "Кызыл", 51.7067, 94.3830), // NE 1159149621
++        "RU-TYU" to Center("RU-TYU", "Тюмень", 57.1400, 65.5299), // NE 1159149581
++        "RU-UD" to Center("RU-UD", "Ижевск", 56.8500, 53.2300), // NE 1159148141
++        "RU-ULY" to Center("RU-ULY", "Ульяновск", 54.3299, 48.4100), // NE 1159149577
++        "RU-VGG" to Center("RU-VGG", "Волгоград", 48.7119, 44.4980), // NE 1159150697
++        "RU-VLA" to Center("RU-VLA", "Владимир", 56.1299, 40.4099), // NE 1159148121
++        "RU-VLG" to Center("RU-VLG", "Вологда", 59.2099, 39.9199), // NE 1159149541
++        "RU-VOR" to Center("RU-VOR", "Воронеж", 51.6653, 39.1868), // NE 1159149557
++        "RU-YAN" to Center("RU-YAN", "Салехард", 66.5350, 66.6099), // NE 1159146537
++        "RU-YAR" to Center("RU-YAR", "Ярославль", 57.6199, 39.8700), // NE 1159149543
++        "RU-YEV" to Center("RU-YEV", "Биробиджан", 48.7974, 132.9507), // NE 1159146751
++        "RU-ZAB" to Center("RU-ZAB", "Чита", 52.0550, 113.4650), // NE 1159150737
++    )
++
++    fun find(regionId: String?): Center? = regionId?.let(byRegion::get)
++    fun regionIds(): Set<String> = byRegion.keys.toSet()
++
++    fun contains(location: WeatherLocation): Boolean {
++        if (!location.id.startsWith("met_region_")) return false
++        return find(location.id.removePrefix("met_region_"))?.location() == location
+     }
+ }
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt b/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
+index 14e5a13..6df22d1 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
+@@ -4,12 +4,8 @@ import android.net.ConnectivityManager
+ import android.net.NetworkCapabilities
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+-import androidx.compose.foundation.layout.Box
+-import androidx.compose.material3.DropdownMenu
+-import androidx.compose.material3.DropdownMenuItem
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+-import androidx.compose.material3.TextButton
+ import androidx.compose.runtime.*
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+@@ -20,6 +16,7 @@ import kotlinx.coroutines.ensureActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import ru.dikora.app.BuildConfig
++import ru.dikora.app.data.LocalStore
+ import ru.dikora.app.data.weather.*
+ import java.util.concurrent.atomic.AtomicBoolean
+ import java.util.concurrent.atomic.AtomicReference
+@@ -30,19 +27,38 @@ private val OWNER_ACCEPTED_MET_TERMS: String? = MetPilotCity.TERMS_REVISION
+ internal fun metCityPilotEnabled() = BuildConfig.DEBUG && BuildConfig.APPLICATION_ID == "ru.dikora.app.weatherpilot" &&
+     OWNER_ACCEPTED_MET_TERMS == MetPilotCity.TERMS_REVISION
+ private const val MET_CONTACT = "https://github.com/turrope13/DALVETER"
+-private val DEFAULT_MET_CITY = MetPilotCity.MOSCOW
+ private class MetCityGrant
+ 
+ @Composable
+ internal fun MetCityPilotForecast(render: @Composable (WeatherForecastResult.Available) -> Unit) {
+     if (!metCityPilotEnabled()) return
++    val context = LocalContext.current
++    var readComplete by remember(context) { mutableStateOf(false) }
++    var selectedRegion by remember(context) { mutableStateOf<String?>(null) }
++    // Read only the saved administrative region when this screen enters composition.
++    LaunchedEffect(context) {
++        selectedRegion = withContext(Dispatchers.IO) { LocalStore(context.applicationContext).homeRegionId }
++        readComplete = true
++    }
++    if (!readComplete) return
++    val center = MetRegionCenters.find(selectedRegion)
++    if (center == null) {
++        Text(if (selectedRegion == null) "Выбери регион в настройках." else "Для этого региона нет проверенного центра прогноза.")
++        return
++    }
++    key(center.regionId) { MetCityPilotForCenter(center, render) }
++}
++
++@Composable
++private fun MetCityPilotForCenter(
++    center: MetRegionCenters.Center,
++    render: @Composable (WeatherForecastResult.Available) -> Unit
++) {
+     val context = LocalContext.current
+     val owner = remember(context) { context.connectLifecycleOwner() }
+     val scope = rememberCoroutineScope()
+     val inUse = remember { AtomicBoolean(false) }
+     val grantedCity = remember { AtomicReference<MetCityGrant?>(null) }
+-    var selectedCity by remember { mutableStateOf(DEFAULT_MET_CITY) }
+-    var choosingCity by remember { mutableStateOf(false) }
+     var foreground by remember { mutableStateOf(false) }
+     var isRefreshing by remember { mutableStateOf(false) }
+     var loaded by remember { mutableStateOf<WeatherForecastResult.Available?>(null) }
+@@ -63,8 +79,7 @@ internal fun MetCityPilotForecast(render: @Composable (WeatherForecastResult.Ava
+         }
+     }
+ 
+-    val city = selectedCity
+-    val location = city.location()
++    val location = center.location()
+     fun readCityCache(): WeatherForecast? {
+         val storage = SharedPreferencesWeatherStorage.cityPilot(context)
+         val snapshot = storage.load() as? WeatherLoadResult.Success ?: return null
+@@ -72,16 +87,16 @@ internal fun MetCityPilotForecast(render: @Composable (WeatherForecastResult.Ava
+             forecastCacheUsable(it, System.currentTimeMillis()) }
+     }
+     // Opening this screen may read existing local data, never dispatch a network request.
+-    LaunchedEffect(context, city) {
++    LaunchedEffect(context, center.regionId) {
+         val cached = withContext(Dispatchers.IO) { readCityCache() }
+-        if (selectedCity == city && !isRefreshing && loaded == null && cached != null) {
++        if (!isRefreshing && loaded == null && cached != null) {
+             loaded = WeatherForecastResult.Available(cached, fromCache = true)
+         }
+     }
+ 
+     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-        Text("Прогноз · ${city.label}")
+-        Text("Нажатие передаст MET Norway IP-адрес и координаты центра города, не GPS.")
++        Text("Прогноз · ${center.label}")
++        Text("Нажатие передаст MET Norway IP-адрес и координаты этого населённого пункта, не GPS.")
+         OutlinedButton(enabled = foreground && !isRefreshing, onClick = click@{
+             if (isRefreshing || !inUse.get()) return@click
+             val grant = MetCityGrant()
+@@ -134,22 +149,6 @@ internal fun MetCityPilotForecast(render: @Composable (WeatherForecastResult.Ava
+                 }
+             }
+         }) { Text(if (isRefreshing) "Получаем прогноз…" else "Получить прогноз") }
+-        Box {
+-            TextButton(onClick = { choosingCity = true }, enabled = !isRefreshing) { Text("Другой город") }
+-            DropdownMenu(expanded = choosingCity && !isRefreshing, onDismissRequest = { choosingCity = false }) {
+-                MetPilotCity.entries.forEach { option ->
+-                    DropdownMenuItem(text = { Text(option.label) }, onClick = {
+-                        choosingCity = false
+-                        if (selectedCity != option) {
+-                            grantedCity.set(null)
+-                            selectedCity = option
+-                            loaded = null
+-                            message = null
+-                        }
+-                    })
+-                }
+-            }
+-        }
+         message?.let { Text(it) }
+         loaded?.let { render(it) }
+     }
+diff --git a/research/MET_PUBLIC_REGION_CENTERS.md b/research/MET_PUBLIC_REGION_CENTERS.md
+new file mode 100644
+index 0000000..06f5c3f
+--- /dev/null
++++ b/research/MET_PUBLIC_REGION_CENTERS.md
+@@ -0,0 +1,25 @@
++# Public fallback forecast centers (offline)
++
++Source: Natural Earth 1:10m Populated Places:
++https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-populated-places/
++Data terms: public domain, including commercial use:
++https://www.naturalearthdata.com/about/terms-of-use/
++Exact source commit: ca96624a56bd078437bca8184e78163e5039ad19 (raw GeoJSON independently redownloaded and matched). Source hash is pinned in the generator. Made with Natural Earth. Forecast
++values, if separately requested, still follow MET Norway terms and attribution.
++
++The catalog maps the 83 distinct RU ISO keys in the installed Debian trixie
++iso-codes file, not all entries in every administrative roster, and not all
++settlements: other/unverified codes return null. Do not equate ISO keys with
++political boundaries or infer a forecast for the whole region. A reference
++settlement is not necessarily the administrative capital (e.g. Kolomna and
++Nazran are explicitly used as reference settlements). The Russian names and
++point coordinates are from the identified Natural Earth records; coordinates
++are truncated toward zero to four decimals and are approximate public centers.
++Where the source contains duplicate town labels (Kirov, Rostov), the manifest
++specifies the source region disambiguator. No phone location is used.
++
++Generate the table rows offline from the pinned GeoJSON:
++`python3 scripts/local/generate-met-region-centers.py /path/to/places.geojson`.
++The original extract is not included in the app. A user must explicitly
++request actual weather after the disclosure and pilot gate; lookup, choosing
++a region and reading the forecast cache must not dispatch any network request.
+diff --git a/scripts/local/MetRegionCentersChecks.kt b/scripts/local/MetRegionCentersChecks.kt
+new file mode 100644
+index 0000000..dd7d57b
+--- /dev/null
++++ b/scripts/local/MetRegionCentersChecks.kt
+@@ -0,0 +1,27 @@
++package ru.dikora.app.data.weather
++
++fun main() {
++    val iso = MetRegionCenters.regionIds()
++    check(iso.size == 83)
++    check(iso.all { it.startsWith("RU-") })
++    check(MetRegionCenters.find(null) == null)
++    check(MetRegionCenters.find("APP-UNKNOWN") == null)
++    check(MetRegionCenters.find("RU-UNKNOWN") == null)
++    val expected = mapOf("RU-MOW" to "Москва", "RU-MOS" to "Коломна",
++        "RU-SPE" to "Санкт-Петербург", "RU-LEN" to "Гатчина",
++        "RU-KGD" to "Калининград", "RU-CHU" to "Анадырь", "RU-KAM" to "Петропавловск-Камчатский",
++        "RU-DA" to "Махачкала", "RU-KK" to "Абакан")
++    expected.forEach { (id, name) -> check(MetRegionCenters.find(id)?.label == name) }
++    val all = iso.map { checkNotNull(MetRegionCenters.find(it)).location() }
++    check(all.map { it.id }.toSet().size == all.size)
++    for (place in all) {
++        check(MetPilotCity.contains(place))
++        check(place.mapPlaceId == null)
++        check(!MetPilotCity.contains(place.copy(latitude = checkNotNull(place.latitude) + 0.0001)))
++        check(!MetPilotCity.contains(place.copy(mapPlaceId = "user-private-place")))
++        check(!MetPilotCity.contains(place.copy(id = "gps-device")))
++    }
++    check(checkNotNull(MetRegionCenters.find("RU-CHU")).longitude > 170)
++    check(checkNotNull(MetRegionCenters.find("RU-KGD")).longitude < 22)
++    println("PASS 83 ISO RU subdivisions; no fallback; western/eastern centers; arbitrary and GPS-derived places denied")
++}
+diff --git a/scripts/local/generate-met-region-centers.py b/scripts/local/generate-met-region-centers.py
+new file mode 100644
+index 0000000..607c484
+--- /dev/null
++++ b/scripts/local/generate-met-region-centers.py
+@@ -0,0 +1,42 @@
++#!/usr/bin/env python3
++"""Regenerate the public-center Kotlin rows using a locally provided pinned Natural Earth extract."""
++import collections
++from decimal import Decimal, ROUND_DOWN
++import hashlib
++import json
++from pathlib import Path
++import re
++import sys
++EXPECTED_SHA = "9b8e3de09048ef00dfc70357dbb9fa324493f214b5e0ae4daf1aa79a8d10116b"
++p = Path(sys.argv[1])
++raw = p.read_bytes()
++assert hashlib.sha256(raw).hexdigest() == EXPECTED_SHA, "wrong upstream snapshot"
++features = json.loads(raw, parse_float=Decimal)["features"]
++cities = collections.defaultdict(list)
++for feature in features:
++    prop = feature["properties"]
++    if prop["ADM0_A3"] == "RUS" and prop["FEATURECLA"] in {"Admin-0 capital", "Admin-1 capital", "Populated place"}:
++        cities[prop["NAME"]].append(feature)
++def kotlin_string(value):
++    return json.dumps(value, ensure_ascii=False).replace("$", "\\$")
++def coordinate(value, bound):
++    v = Decimal(value)
++    assert v.is_finite() and -bound <= v <= bound and v != 0
++    return str(v.quantize(Decimal("0.0001"), rounding=ROUND_DOWN))
++rows = []
++codes = set()
++for line in Path(__file__).with_name("met-region-center-source.txt").read_text().splitlines():
++    r, name, *region = line.split("|")
++    assert re.fullmatch(r"RU-[A-Z]{2,3}", r) and r not in codes, r
++    codes.add(r)
++    matches = [f for f in cities[name] if not region or f["properties"]["ADM1NAME"] == region[0]]
++    assert len(matches) == 1, (r, name, len(matches))
++    city = matches[0]
++    prop = city["properties"]
++    label = prop["NAME_RU"]
++    assert isinstance(label, str) and re.search("[А-Яа-яЁё]", label) and not any(ord(c)<32 for c in label), label
++    assert city["geometry"]["type"] == "Point"
++    lon, lat = city["geometry"]["coordinates"]
++    rows.append(f"        {kotlin_string(r)} to Center({kotlin_string(r)}, {kotlin_string(label)}, {coordinate(lat, 90)}, {coordinate(lon, 180)}), // NE {prop['NE_ID']}")
++assert len(rows) == 83
++print("\n".join(sorted(rows)))
+diff --git a/scripts/local/met-region-center-source.txt b/scripts/local/met-region-center-source.txt
+new file mode 100644
+index 0000000..8595bad
+--- /dev/null
++++ b/scripts/local/met-region-center-source.txt
+@@ -0,0 +1,83 @@
++RU-AD|Maykop
++RU-AL|Gorno Altaysk
++RU-ALT|Barnaul
++RU-AMU|Blagoveshchensk
++RU-ARK|Archangel
++RU-AST|Astrakhan
++RU-BA|Ufa
++RU-BEL|Belgorod
++RU-BRY|Bryansk
++RU-BU|Ulan-Ude
++RU-CE|Grozny
++RU-CHE|Chelyabinsk
++RU-CHU|Anadyr
++RU-CU|Cheboksary
++RU-DA|Makhachkala
++RU-IN|Nazran
++RU-IRK|Irkutsk
++RU-IVA|Ivanovo
++RU-KAM|Petropavlovsk-Kamchatsky
++RU-KB|Nalchik
++RU-KC|Cherkessk
++RU-KDA|Krasnodar
++RU-KEM|Kemerovo
++RU-KGD|Kaliningrad
++RU-KGN|Kurgan
++RU-KHA|Khabarovsk
++RU-KHM|Khanty Mansiysk
++RU-KIR|Kirov|Kirov
++RU-KK|Abakan
++RU-KL|Elista
++RU-KLU|Kaluga
++RU-KO|Syktyvkar
++RU-KOS|Kostroma
++RU-KR|Petrozavodsk
++RU-KRS|Kursk
++RU-KYA|Krasnoyarsk
++RU-LEN|Gatchina
++RU-LIP|Lipetsk
++RU-MAG|Magadan
++RU-ME|Yoshkar Ola
++RU-MO|Saransk
++RU-MOS|Kolomna
++RU-MOW|Moscow
++RU-MUR|Murmansk
++RU-NEN|Naryan Mar
++RU-NGR|Velikiy Novgorod
++RU-NIZ|Nizhny Novgorod
++RU-NVS|Novosibirsk
++RU-OMS|Omsk
++RU-ORE|Orenburg
++RU-ORL|Orel
++RU-PER|Perm
++RU-PNZ|Penza
++RU-PRI|Vladivostok
++RU-PSK|Pskov
++RU-ROS|Rostov|Rostov
++RU-RYA|Ryazan
++RU-SA|Yakutsk
++RU-SAK|Yuzhno Sakhalinsk
++RU-SAM|Samara
++RU-SAR|Saratov
++RU-SE|Vladikavkaz
++RU-SMO|Smolensk
++RU-SPE|St.  Petersburg
++RU-STA|Stavropol
++RU-SVE|Yekaterinburg
++RU-TA|Kazan
++RU-TAM|Tambov
++RU-TOM|Tomsk
++RU-TUL|Tula
++RU-TVE|Tver
++RU-TY|Kyzyl
++RU-TYU|Tyumen
++RU-UD|Izhevsk
++RU-ULY|Ulyanovsk
++RU-VGG|Volgograd
++RU-VLA|Vladimir
++RU-VLG|Vologda
++RU-VOR|Voronezh
++RU-YAN|Salekhard
++RU-YAR|Yaroslavl
++RU-YEV|Birobidzhan
++RU-ZAB|Chita
