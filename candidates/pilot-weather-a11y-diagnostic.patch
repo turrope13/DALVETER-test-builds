@@ -1,0 +1,43 @@
+diff --git a/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt b/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt
+index 693c1e5..7767d82 100644
+--- a/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/WeatherCityPilotReadingsUiTest.kt
+@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
+ import androidx.compose.ui.semantics.LiveRegionMode
+ import androidx.compose.ui.semantics.SemanticsActions
+ import androidx.compose.ui.semantics.SemanticsProperties
++import androidx.compose.ui.semantics.getOrNull
+ import androidx.compose.ui.test.*
+ import androidx.compose.ui.test.junit4.createComposeRule
+ import androidx.compose.ui.text.TextLayoutResult
+@@ -74,8 +75,28 @@ class WeatherCityPilotReadingsUiTest {
+ 
+     private fun assertTextFits(node: SemanticsNodeInteraction) {
+         node.performScrollTo().assertIsDisplayed()
++        val semantics = node.fetchSemanticsNode()
++        val label = semantics.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
++            ?: "(unknown text)"
++        val action = semantics.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action
++        check(action != null) {
++            "Missing GetTextLayoutResult action: text=$label bounds=${semantics.boundsInRoot}"
++        }
+         val layouts = mutableListOf<TextLayoutResult>()
+-        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+-        check(layouts.isNotEmpty() && layouts.none { it.hasVisualOverflow })
++        var actionReturned: Boolean? = null
++        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) {
++            actionReturned = it(layouts)
++        }
++        val summary = "text=$label actionReturned=$actionReturned bounds=${semantics.boundsInRoot}"
++        check(layouts.isNotEmpty()) { "No text layout result: $summary" }
++        layouts.forEachIndexed { index, layout ->
++            check(!layout.hasVisualOverflow) {
++                "Text overflow: $summary layout=$index size=${layout.size}" +
++                    " constraints=${layout.layoutInput.constraints} lines=${layout.lineCount}" +
++                    " maxLines=${layout.layoutInput.maxLines} softWrap=${layout.layoutInput.softWrap}" +
++                    " overflowWidth=${layout.didOverflowWidth} overflowHeight=${layout.didOverflowHeight}" +
++                    " ellipsized=${(0 until layout.lineCount).any(layout::isLineEllipsized)}"
++            }
++        }
+     }
+ }
