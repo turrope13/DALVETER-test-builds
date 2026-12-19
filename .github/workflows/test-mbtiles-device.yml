@@ -219,8 +219,8 @@ jobs:
           "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
           "$bt/apksigner" verify probe.apk
           adb install probe.apk
-      - name: Run actual offline SAF and screenshot acceptance
-        timeout-minutes: 13
+      - name: Wait for fresh Welcome controls, then verify actual offline SAF and screenshots
+        timeout-minutes: 16
         run: |
           set -euo pipefail
           p=control/scripts/mbtiles-device
@@ -228,7 +228,7 @@ jobs:
           /usr/bin/python3 -B "$p/test_trace.py"
           /usr/bin/python3 -B "$p/make_fixtures.py" "$RUNNER_TEMP/road-fixtures" > evidence/fixtures.txt
           cp "$p/road-masks.json" evidence/open-data-attribution.json
-          timeout 680 /usr/bin/python3 -B "$p/trace.py" --serial emulator-5554 --fixtures "$RUNNER_TEMP/road-fixtures" --out evidence/session --package ru.dikora.app.regionaldiagnostic
+          timeout 850 /usr/bin/python3 -B "$p/trace.py" --serial emulator-5554 --fixtures "$RUNNER_TEMP/road-fixtures" --out evidence/session --package ru.dikora.app.regionaldiagnostic
       - name: Save last view when the test stops on a selector
         if: failure()
         run: |
