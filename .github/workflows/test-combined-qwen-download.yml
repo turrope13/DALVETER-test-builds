@@ -113,13 +113,25 @@ jobs:
           git apply --index --whitespace=error-all "$merged"
           test "$(git write-tree)" = ac632c599266107a389737e3223a9eef5a3c939d
           git diff --cached --check
+      - name: Test the progress text crash fix and keep Wi-Fi admission checks
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git write-tree)" = ac632c599266107a389737e3223a9eef5a3c939d
+          repair=../control/candidates/combined-1950/qwen-progress-crash.patch
+          echo "e539a8b25f349868508788e7bc4ab77b32c74942e85799c6a09d4cdd819b8a6f  $repair" | sha256sum -c
+          git apply --index --whitespace=error-all "$repair"
+          test "$(git write-tree)" = b5966790f51f837182706d388b450fb66e48c098
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false :app:testDebugUnitTest --tests 'ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest'
+          mkdir -p ../evidence
+          cp app/build/test-results/testDebugUnitTest/TEST-ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest.xml ../evidence/
       - name: Build only the disposable combined native Android package
         working-directory: candidate
         run: |
           set -euo pipefail
           mkdir -p ../evidence
           git write-tree > ../evidence/candidate-tree.txt
-          grep -Fx ac632c599266107a389737e3223a9eef5a3c939d ../evidence/candidate-tree.txt
+          grep -Fx b5966790f51f837182706d388b450fb66e48c098 ../evidence/candidate-tree.txt
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'ndk;26.3.11579264' 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
           python3 - <<'PY'
           from pathlib import Path
@@ -182,6 +194,7 @@ jobs:
         with:
           name: DALVETER-combined-real-download-evidence
           path: |
+            evidence/TEST-ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest.xml
             evidence/candidate-tree.txt
             evidence/api.txt
             evidence/apk.sha256
