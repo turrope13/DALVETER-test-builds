@@ -1,0 +1,719 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 8c4c8c0d42b8576a0be71c7313f0e29ac4d25ae1..0b8c8f077e1223adf51bf48f69fa4cae69140c85 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,5 +1,6 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <uses-permission android:name="android.permission.INTERNET" />
++    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+diff --git a/app/src/main/java/ru/dikora/app/data/ai/AiProviderArchitecture.kt b/app/src/main/java/ru/dikora/app/data/ai/AiProviderArchitecture.kt
+index 4185c63de563cefd2e25cbbe0d89978810def135..ab0ab83d1e89734425b4934d236e1b250f8dbe2f 100644
+--- a/app/src/main/java/ru/dikora/app/data/ai/AiProviderArchitecture.kt
++++ b/app/src/main/java/ru/dikora/app/data/ai/AiProviderArchitecture.kt
+@@ -533,6 +533,7 @@ class AiModelDownloadManager(
+         metadata: AiModelMetadata,
+         isWifiConnected: Boolean,
+         allowCellular: Boolean,
++        openWifiConnection: ((URL) -> java.net.URLConnection)? = null,
+         onProgress: (Int) -> Unit
+     ): Result<File> = withContext(Dispatchers.IO) {
+         val restoreLease = LocalRestoreWriteBarrier.instance.tryWriter() ?: return@withContext Result.failure(IllegalStateException("Операция временно заблокирована."))
+@@ -545,7 +546,7 @@ class AiModelDownloadManager(
+             var activeConnection: HttpURLConnection? = null
+             try {
+                 isCancelled = false
+-                if (!allowCellular && !isWifiConnected) {
++                if (!allowCellular && (!isWifiConnected || openWifiConnection == null)) {
+                     val err = "Загрузка модели остановлена: включена защита трафика (требуется подключение по Wi-Fi)."
+                     state = DownloadState.Error(err)
+                     return@withContext Result.failure(IllegalStateException(err))
+@@ -591,7 +592,10 @@ class AiModelDownloadManager(
+                     currentCoroutineContext().ensureActive()
+                     if (isCancelled) throw CancellationException("Загрузка модели отменена.")
+                     require(isApprovedModelDownloadUrl(url)) { "Неподдерживаемый адрес загрузки модели." }
+-                    conn = (url.openConnection() as HttpURLConnection).apply {
++                    // Bind every request, including redirects, to the approved Wi-Fi Network.
++                    // A disappearing network may fail, but must never fall back to cellular.
++                    val connection = if (allowCellular) url.openConnection() else checkNotNull(openWifiConnection)(url)
++                    conn = (connection as HttpURLConnection).apply {
+                         connectTimeout = 15_000
+                         readTimeout = 30_000
+                         requestMethod = "GET"
+diff --git a/app/src/main/java/ru/dikora/app/ui/map/MapLayerPolicy.kt b/app/src/main/java/ru/dikora/app/ui/map/MapLayerPolicy.kt
+index cd4bdc42370aa24c7bd38e692bdb3b8a566368e6..3444260c50566bf9e94c64db7d44dfe674373baf 100644
+--- a/app/src/main/java/ru/dikora/app/ui/map/MapLayerPolicy.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/MapLayerPolicy.kt
+@@ -34,6 +34,15 @@ internal fun selectMapSource(
+     else -> MapSourceSlot.UNAVAILABLE
+ }
+ 
++/** First-use choices are not a replacement for catalog recovery or an existing provider. */
++internal fun shouldShowMapSetupActions(
++    availability: MapBasemapAvailability,
++    networkEnabled: Boolean,
++    hasSelectedOffline: Boolean,
++    blockedReason: String?,
++): Boolean = availability is MapBasemapAvailability.Unavailable &&
++    !networkEnabled && !hasSelectedOffline && blockedReason == null
++
+ internal fun mapSourceSummary(availability: MapBasemapAvailability): String = when (availability) {
+     is MapBasemapAvailability.Available ->
+         "${if (availability.offlineCapable) "Офлайн" else "Онлайн"} · ${availability.attribution.ifBlank { "Источник не указан" }}"
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+index 514337b80f469329a9cd8d25d6f9bc04c472b99f..a9872861b1178aea598d5c6dcfad940393b635f0 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+@@ -1,5 +1,10 @@
+ package ru.dikora.app.ui.screens
+ 
++import android.content.Context
++import android.net.ConnectivityManager
++import android.net.Network
++import android.net.NetworkCapabilities
++
+ import ru.dikora.app.ui.theme.dvTestTag
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Box
+@@ -879,10 +884,10 @@ private fun AiProviderSettingsDialog(
+                         if (modelState !is ru.dikora.app.data.ai.AiModelState.FileHeaderMatched && !isDownloading) {
+                             Button(
+                                 onClick = {
++                                    val wifiNetwork = if (local.downloadOverWifiOnly) activeValidatedModelWifi(context) else null
+                                     dispatchAiModelDownload(
+                                         wifiOnly = local.downloadOverWifiOnly,
+-                                        // The application declares no network-state permission.
+-                                        safeWifiConfirmed = null,
++                                        safeWifiConfirmed = wifiNetwork != null,
+                                         onBlocked = { importMessage = it },
+                                     ) { confirmedWifi, allowCellular ->
+                                         isDownloading = true
+@@ -894,7 +899,15 @@ private fun AiProviderSettingsDialog(
+                                                 downloadMgr.downloadModel(
+                                                     metadata = ru.dikora.app.data.ai.AiModelRegistry.QWEN_2_5_0_5B,
+                                                     isWifiConnected = confirmedWifi,
+-                                                    allowCellular = allowCellular
++                                                    allowCellular = allowCellular,
++                                                    openWifiConnection = wifiNetwork?.let { selected ->
++                                                        { url ->
++                                                            check(activeValidatedModelWifi(context) == selected) {
++                                                                "Подтверждённое Wi-Fi-подключение изменилось. Повторите загрузку."
++                                                            }
++                                                            selected.openConnection(url)
++                                                        }
++                                                    },
+                                                 ) { pct ->
+                                                     scope.launch(Dispatchers.Main) {
+                                                         downloadPercent = pct
+@@ -1301,3 +1314,23 @@ internal fun formatAssistantText(raw: String): AnnotatedString =
+             if (heading != null) pop()
+         }
+     }
++
++/** Local network state only; no SSID, scan, location permission, or network request. */
++private fun activeValidatedModelWifi(context: Context): Network? {
++    return try {
++        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
++        val network = manager.activeNetwork ?: return null
++        val caps = manager.getNetworkCapabilities(network) ?: return null
++        network.takeIf {
++            isValidatedModelWifi(
++                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
++                internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
++                validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
++                vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
++                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN),
++            ) && manager.activeNetwork == network
++        }
++    } catch (_: RuntimeException) {
++        null
++    }
++}
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/AiModelDownloadAdmission.kt b/app/src/main/java/ru/dikora/app/ui/screens/AiModelDownloadAdmission.kt
+index bc8498ba4025140185958fa9d11e0b21724bcbe1..342b8e87b88fcfe55083429542b22c7731d3acd2 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/AiModelDownloadAdmission.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/AiModelDownloadAdmission.kt
+@@ -16,3 +16,7 @@ internal inline fun dispatchAiModelDownload(
+     }
+     onAllowed(safeWifiConfirmed == true, !wifiOnly)
+ }
++
++
++internal fun isValidatedModelWifi(wifi: Boolean, internet: Boolean, validated: Boolean, vpn: Boolean): Boolean =
++    wifi && internet && validated && !vpn
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
+index 1a6cbef54d91f9b3627f7e661cbdf8ddf68a8cfe..8b2cb963f0686e0f82b8204d25bbaa0fb0b7b41a 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/PlacesScreen.kt
+@@ -145,6 +145,7 @@ import ru.dikora.app.data.map.mapViewportStorageKey
+ import ru.dikora.app.ui.components.LocalExportButton
+ import ru.dikora.app.ui.map.MapBasemapAvailability
+ import ru.dikora.app.ui.map.selectMapBasemapProvider
++import ru.dikora.app.ui.map.shouldShowMapSetupActions
+ import ru.dikora.app.ui.map.MapSourceReadState
+ import ru.dikora.app.ui.map.mapSourceBlockReason
+ import ru.dikora.app.ui.map.mapSourceSummary
+@@ -333,6 +334,11 @@ fun PlacesScreen(
+         val offline = basemapProvider?.takeUnless { it === suppliedOnline } ?: MapsforgeBasemapProvider(mapCatalog.activeMap, activeMapFile)
+         selectMapBasemapProvider(offline, suppliedOnline ?: onlineBasemapProvider ?: defaultOnlineProvider, allowOnlineMap, blockedSourceReason, hasSelectedOffline)
+     }
++    fun setOnlineMapEnabled(enabled: Boolean) {
++        mapRendererMessage = null
++        allowOnlineMap = enabled
++        mapNetworkPreferences.edit().putBoolean("enabled", enabled).apply()
++    }
+     var showDogHistoryLayer by rememberSaveable { mutableStateOf(false) }
+     var dogHistoryPositions by remember { mutableStateOf<List<HistoricalDogPosition>>(emptyList()) }
+     var dogHistoryMessage by remember { mutableStateOf<String?>(null) }
+@@ -570,6 +576,9 @@ fun PlacesScreen(
+         dogTrails = visibleDogTrails
+     )
+ 
++    val showMapSetup = !isLoadingPlaces && loadResult is PlaceLoadResult.Success && viewportReady &&
++        shouldShowMapSetupActions(mapProvider.availability, allowOnlineMap, hasSelectedOffline, blockedSourceReason)
++
+     LazyColumn(
+         modifier = Modifier.fillMaxSize(),
+         contentPadding = PaddingValues(horizontal = DikoraTokens.pageGutter, vertical = DikoraTokens.spaceSmall),
+@@ -598,6 +607,14 @@ fun PlacesScreen(
+         }
+ 
+         if (showMapOverview) {
++            if (showMapSetup) {
++                item {
++                    MapSetupActions(
++                        onOpenCatalog = { showMapCatalog = true },
++                        onEnableOnline = { setOnlineMapEnabled(true) },
++                    )
++                }
++            }
+             item {
+                 Column(verticalArrangement = Arrangement.spacedBy(DikoraTokens.spaceSmall)) {
+                     val selectedMapPlace = selectedPlace
+@@ -810,13 +827,11 @@ fun PlacesScreen(
+                     (mapProvider.availability as? MapBasemapAvailability.Available)?.let { available ->
+                         Text(mapSourceSummary(available), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                     }
+-                    TextButton(onClick = {
+-                        mapRendererMessage = null
+-                        allowOnlineMap = !allowOnlineMap
+-                        mapNetworkPreferences.edit().putBoolean("enabled", allowOnlineMap).apply()
+-                    }) { Text(if (allowOnlineMap) "Отключить онлайн-карту" else "Включить онлайн-карту") }
+-                    if (!allowOnlineMap) {
+-                        Text("Онлайн-карта передаёт серверу IP-адрес и область просмотра.", style = MaterialTheme.typography.bodySmall)
++                    if (!showMapSetup) {
++                        TextButton(onClick = { setOnlineMapEnabled(!allowOnlineMap) }) {
++                            Text(if (allowOnlineMap) "Отключить онлайн-карту" else "Включить онлайн-карту")
++                        }
++                        if (!allowOnlineMap) MapOnlinePrivacyNotice()
+                     }
+                     if (mapProvider.availability is MapBasemapAvailability.Unavailable) {
+                         Text("Подложка пока недоступна. GPS и сохранённые места работают без неё.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+@@ -1420,6 +1435,31 @@ private fun ErrorCard(message: String, onRetry: () -> Unit) {
+     DikoraErrorState(message = message, retryLabel = "Повторить чтение", onRetry = onRetry)
+ }
+ 
++@Composable
++private fun MapSetupActions(onOpenCatalog: () -> Unit, onEnableOnline: () -> Unit) {
++    Card(modifier = Modifier.fillMaxWidth()) {
++        Column(
++            Modifier.fillMaxWidth().padding(12.dp),
++            verticalArrangement = Arrangement.spacedBy(4.dp),
++        ) {
++            Text("Подключите подложку карты", style = MaterialTheme.typography.titleMedium)
++            Text("Для работы без интернета импортируйте файл Mapsforge .map.", style = MaterialTheme.typography.bodySmall)
++            OutlinedButton(onClick = onOpenCatalog, modifier = Modifier.heightIn(min = DikoraTokens.touchTarget)) {
++                Text("Открыть каталог карт")
++            }
++            MapOnlinePrivacyNotice()
++            TextButton(onClick = onEnableOnline, modifier = Modifier.heightIn(min = DikoraTokens.touchTarget)) {
++                Text("Включить онлайн-карту")
++            }
++        }
++    }
++}
++
++@Composable
++private fun MapOnlinePrivacyNotice() {
++    Text("Онлайн-карта передаёт серверу IP-адрес и область просмотра.", style = MaterialTheme.typography.bodySmall)
++}
++
+ @Composable
+ private fun MapUnavailableCard(
+     pointCount: Int,
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt b/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
+index c0d18882360bbd7b9abd6414145423e2e0263988..e80f3652db8265b0bedadabed67f73bdf583382b 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/Screens.kt
+@@ -462,6 +462,7 @@ fun HomeScreen(
+     val drawerScope = rememberCoroutineScope()
+     var overviewOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+     var routeMode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
++    var toolsExpanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+     val homeScrollState = rememberLazyListState()
+     val overviewScrollState = rememberLazyListState()
+     routeMode?.let { create -> RouteStudioDialog(places, startNew = create) { routeMode = null } }
+@@ -611,34 +612,16 @@ fun HomeScreen(
+         ),
+         verticalArrangement = Arrangement.spacedBy(10.dp)
+     ) {
+-        item(key = "reference-hero") {
+-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+-                val compact = ru.dikora.app.ui.theme.compactDikoraHomeHero(maxWidth.value,
+-                    androidx.compose.ui.platform.LocalDensity.current.fontScale)
+-                val shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+-                Box(Modifier.fillMaxWidth().clip(shape).background(DikoraPalette.ForestGreen)) {
+-                    if (!compact) {
+-                        DikoraAssetImage("images/home_hero.jpg", null, Modifier.matchParentSize(), shape = shape, maxEdge = 960)
+-                        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xB8102119), Color(0xB8102119), Color(0xE5102119)))))
+-                    }
+-                    Column(Modifier.fillMaxWidth().heightIn(min = if (compact) 0.dp else 198.dp).padding(horizontal = 10.dp, vertical = 6.dp)) {
+-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+-                            IconButton(onClick = { drawerScope.launch { drawer.open() } }, modifier = Modifier.size(48.dp)) {
+-                                Icon(Icons.Rounded.Menu, contentDescription = "Открыть меню", tint = Color.White)
+-                            }
+-                            if (compact) Spacer(Modifier.weight(1f)) else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+-                                DikoraNatureMark(Modifier.size(width = 94.dp, height = 30.dp), Color.White)
+-                                Text("DALVETER", style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 2.sp), fontWeight = FontWeight.Bold, color = Color.White)
+-                            }
+-                            IconButton(onClick = { overviewOpen = true }, modifier = Modifier.size(48.dp)) {
+-                                Icon(Icons.Rounded.Notifications, contentDescription = "Уведомления и обзор", tint = Color.White)
+-                            }
+-                        }
+-                        if (compact) Text("DALVETER", modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+-                        else Spacer(Modifier.height(32.dp))
+-                        Text("Привет!\nКуда сегодня?", modifier = Modifier.padding(start = 8.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+-                    }
++        item(key = "home-header") {
++            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++                IconButton(onClick = { drawerScope.launch { drawer.open() } }, modifier = Modifier.size(48.dp)) {
++                    Icon(Icons.Rounded.Menu, contentDescription = "Открыть меню")
++                }
++                Text("DALVETER", modifier = Modifier.weight(1f),
++                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
++                    textAlign = TextAlign.Center)
++                IconButton(onClick = { overviewOpen = true }, modifier = Modifier.size(48.dp)) {
++                    Icon(Icons.Rounded.Notifications, contentDescription = "Уведомления и обзор")
+                 }
+             }
+         }
+@@ -655,19 +638,49 @@ fun HomeScreen(
+                 }
+             }
+         }
++        item(key = "home-primary") {
++            SectionHeader(title = "Куда сегодня?")
++            Spacer(Modifier.height(6.dp))
++            val weather = weatherResult as? WeatherLoadResult.Success
++            val preview = remember(weather, now) {
++                weather?.let { ru.dikora.app.data.weather.selectHomeWeatherPreview(it, now) }
++            }
++            val forecast = preview?.forecast
++            val observation = preview?.observation
++            val temperature = preview?.forecastPoint?.temperatureC ?: observation?.temperatureC
++            val weatherDetail = when {
++                forecast != null -> "${if (preview?.isUpcoming == true) "Прогноз на" else "Прогноз за"} ${formatHomeDate(preview?.forecastPoint?.time ?: forecast.fetchedAt)} · ${preview?.locationName.orEmpty()}"
++                observation != null -> "Запись · ${formatHomeObservationDate(observation.observedAt)} · ${observation.locationName.ifBlank { "Место не указано" }}"
++                weatherResult == null -> "Загрузка данных"
++                weatherResult is WeatherLoadResult.Failure -> "Данные недоступны"
++                weatherIssues || preview?.gap == WeatherPreviewGap.INVALID_CACHE -> "Проверьте сохранённые данные"
++                preview?.gap == WeatherPreviewGap.STALE -> "Прогноз устарел"
++                preview?.gap == WeatherPreviewGap.NO_TEMPERATURE -> "Нет подходящих данных о температуре"
++                else -> "Нет сохранённых данных"
++            }
++            val weatherSummary = if (temperature == null) weatherDetail
++                else "${formatHomeNumber(temperature)} °C · $weatherDetail"
++            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
++                HomeShortcut("Карта", "Маршруты и сохранённые места", R.drawable.dv_tabler_map_pin,
++                    { onNavigate(AppTab.PLACES) }, Modifier.testTag("home-primary-map"), emphasized = true)
++                HomeShortcut("Погода", weatherSummary, R.drawable.dv_tabler_cloud,
++                    onOpenWeather, Modifier.testTag("home-primary-weather"))
++                HomeShortcut("Полевой режим", "Инструменты выезда", R.drawable.dv_phosphor_compass_bold,
++                    { onOpenFieldMode(fieldPlanId.takeIf { outingMode == HomeOutingMode.RESUME || outingMode == HomeOutingMode.CREATE }, fieldOutingId) },
++                    Modifier.testTag("home-primary-field"))
++            }
++        }
+         item(key = "home-search") {
+-            HomeReferenceMini("Поиск по приложению", "Места, знания, планы и записи", Icons.Rounded.Search,
+-                { onOpenSearch("") }, Modifier.fillMaxWidth(), R.drawable.dv_tabler_search)
++            HomeShortcut("Поиск по приложению", "Места, знания, планы и записи", R.drawable.dv_tabler_search,
++                { onOpenSearch("") }, Modifier.testTag("home-search"))
+         }
+-        item(key = "home-field-shortcut") {
+-            HomeReferenceMini("Полевой режим", "Инструменты выезда", Icons.Rounded.Explore,
+-                { onOpenFieldMode(fieldPlanId.takeIf { outingMode == HomeOutingMode.RESUME || outingMode == HomeOutingMode.CREATE }, fieldOutingId) },
+-                Modifier.fillMaxWidth(), R.drawable.dv_phosphor_compass_bold)
++        item(key = "home-tools-toggle") {
++            TextButton(onClick = { toolsExpanded = !toolsExpanded },
++                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-all-tools")) {
++                Text(if (toolsExpanded) "Свернуть инструменты" else "Все инструменты")
++            }
+         }
+-        // Quick actions use real local module callbacks; no simulated route or weather data.
+-        item(key = "home-quick-actions") {
+-            SectionHeader(title = "Быстрые действия")
+-            Spacer(Modifier.height(8.dp))
++        if (toolsExpanded) item(key = "home-quick-actions") {
+             val actions = listOf(
+                 Triple("Создать маршрут", R.drawable.dv_tabler_route, { routeMode = true }),
+                 Triple("Офлайн-карты", R.drawable.dv_tabler_download, onOpenOfflineCenter),
+@@ -675,7 +688,6 @@ fun HomeScreen(
+                 Triple(if (outingMode == HomeOutingMode.CREATE) "Создать выезд" else "Открыть дневник",
+                     R.drawable.dv_tabler_notebook, { if (outingMode == HomeOutingMode.CREATE) onCreateOuting() else onNavigate(AppTab.DIARY) }),
+                 Triple("Создать план", R.drawable.dv_tabler_calendar, onCreatePlan),
+-                Triple("Погода", R.drawable.dv_tabler_cloud, onOpenWeather),
+                 Triple("Безопасность", R.drawable.dv_tabler_shield_check, onOpenSafety),
+                 Triple("ИИ-помощник", R.drawable.dv_tabler_book, onOpenAi)
+             )
+@@ -797,33 +809,6 @@ fun HomeScreen(
+                 }
+             }
+         }
+-        item(key = "reference-weather-and-place") {
+-            val weather = weatherResult as? WeatherLoadResult.Success
+-            val preview = remember(weather, now) {
+-                weather?.let { ru.dikora.app.data.weather.selectHomeWeatherPreview(it, now) }
+-            }
+-            val forecast = preview?.forecast
+-            val observation = preview?.observation
+-            val temperature = preview?.forecastPoint?.temperatureC ?: observation?.temperatureC
+-            val weatherTitle = temperature?.let { "${formatHomeNumber(it)} °C" } ?: "Погода"
+-            val weatherDetail = when {
+-                forecast != null -> "${if (preview?.isUpcoming == true) "Прогноз на" else "Прогноз за"} ${formatHomeDate(preview?.forecastPoint?.time ?: forecast.fetchedAt)} · ${preview?.locationName.orEmpty()}"
+-                observation != null -> "Запись · ${formatHomeObservationDate(observation.observedAt)} · ${observation.locationName.ifBlank { "Место не указано" }}"
+-                weatherResult == null -> "Загрузка данных"
+-                weatherResult is WeatherLoadResult.Failure -> "Данные недоступны"
+-                weatherIssues || preview?.gap == WeatherPreviewGap.INVALID_CACHE -> "Проверьте сохранённые данные"
+-                preview?.gap == WeatherPreviewGap.STALE -> "Прогноз устарел"
+-                preview?.gap == WeatherPreviewGap.NO_TEMPERATURE -> "Нет подходящих данных о температуре"
+-                else -> "Нет сохранённых данных"
+-            }
+-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+-                val two = dikoraTileColumns(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale, 2, 145f, 6f) == 2
+-                val left: @Composable (Modifier) -> Unit = { m -> HomeReferenceMini(weatherTitle, weatherDetail, Icons.Rounded.Cloud, onOpenWeather, m, if (temperature != null) R.drawable.dv_weather_metric_temperature else R.drawable.dv_tabler_cloud) }
+-                val right: @Composable (Modifier) -> Unit = { m -> HomeReferenceMini("Места на карте", "Открыть сохранённые точки", Icons.Rounded.Place, { onNavigate(AppTab.PLACES) }, m, ru.dikora.app.R.drawable.dv_action_location_target) }
+-                if (two) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { left(Modifier.weight(1f)); right(Modifier.weight(1f)) }
+-                else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { left(Modifier.fillMaxWidth()); right(Modifier.fillMaxWidth()) }
+-            }
+-        }
+         item(key = "reference-places") {
+             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                 SectionHeader(title = "Сохранённые места", actionText = "На карте", onActionClick = { onNavigate(AppTab.PLACES) })
+@@ -2448,6 +2433,37 @@ private fun HomeFeatureTile(
+     }
+ }
+ 
++@Composable
++private fun HomeShortcut(
++    title: String,
++    detail: String,
++    iconRes: Int,
++    onClick: () -> Unit,
++    modifier: Modifier = Modifier,
++    emphasized: Boolean = false,
++) {
++    val colors = MaterialTheme.colorScheme
++    val content = if (emphasized) colors.onPrimaryContainer else colors.onSurface
++    Card(
++        onClick = onClick,
++        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
++        shape = DikoraTokens.controlRadius,
++        colors = CardDefaults.cardColors(containerColor = if (emphasized) colors.primaryContainer else colors.surface),
++        border = if (emphasized) null else BorderStroke(1.dp, colors.outlineVariant),
++    ) {
++        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
++            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            DalveterAssetIcon(iconRes, modifier = Modifier.size(22.dp), tint = if (emphasized) content else colors.primary)
++            Column(Modifier.weight(1f)) {
++                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = content)
++                Text(detail, style = MaterialTheme.typography.bodySmall,
++                    color = if (emphasized) content else colors.onSurfaceVariant)
++            }
++            Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp), tint = content)
++        }
++    }
++}
++
+ @Composable
+ private fun HomeQuickTile(title: String, iconRes: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+     val colors = MaterialTheme.colorScheme
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+index 544125e3771e3917f8a21fc66b847be1d81fc0bc..3e07781fd6b1032a1c28fa54d78890ce1066a0cf 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+@@ -110,6 +110,7 @@ import ru.dikora.app.data.weather.WeatherLoadResult
+ import ru.dikora.app.data.weather.WeatherLocation
+ import ru.dikora.app.data.weather.WeatherObservation
+ import ru.dikora.app.data.weather.WeatherObservationKind
++import ru.dikora.app.data.weather.NotConfiguredWeatherProvider
+ import ru.dikora.app.data.weather.WeatherRepository
+ import ru.dikora.app.data.weather.WeatherSnapshot
+ import ru.dikora.app.data.weather.WeatherWriteResult
+@@ -272,7 +273,10 @@ fun WeatherScreen(
+         else -> held
+     }
+ 
+-    val canRefreshForecast = !mapMismatch && forecast != null && !forecastRead.refreshing
++    val forecastSourceConfigured = repository.forecastProvider !is NotConfiguredWeatherProvider
++    val showForecastRefresh = forecastSourceConfigured && selectedLocation != null &&
++        forecast != WeatherForecastResult.NotConfigured
++    val canRefreshForecast = showForecastRefresh && !mapMismatch && forecast != null && !forecastRead.refreshing
+ 
+     fun recheckForecast() {
+         // Compare with the live counter: a second tap before recomposition must not start another request.
+@@ -369,6 +373,10 @@ fun WeatherScreen(
+             DikoraLoadingState(label = "Читаем сохранённые погодные данные…")
+         }
+         if (snapshot != null && weatherReadError == null) Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = DikoraTokens.pageGutter)) {
++            if (showsForecast && !forecastSourceConfigured) {
++                StatusCard(WeatherDataStatus.NOT_CONFIGURED, "Онлайн-прогноз не подключён. Погодный дневник работает без интернета.")
++                Spacer(Modifier.height(8.dp))
++            }
+             when (selectedSection) {
+                 WeatherSection.NOW -> {
+                     WeatherSectionHeading("Погода сейчас", "Здесь показываются только данные, реально полученные от подключённого источника.")
+@@ -413,7 +421,10 @@ fun WeatherScreen(
+                     }
+                     Spacer(Modifier.height(12.dp))
+                     if (selectedLocation == null) {
+-                        StatusCard(WeatherDataStatus.UNAVAILABLE, "Выбери сохранённое место MAP или введи населённый пункт. Названия вручную не геокодируются.")
++                        if (forecastSourceConfigured) StatusCard(
++                            WeatherDataStatus.UNAVAILABLE,
++                            "Выбери сохранённое место на карте или используй GPS. Ручное название не даёт координаты для прогноза."
++                        )
+                     } else when (val current = forecast) {
+                         is WeatherForecastResult.Available -> {
+                             val status = current.forecast.status(forecastClock)
+@@ -442,12 +453,14 @@ fun WeatherScreen(
+                                     modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                             }
+                         }
+-                        null -> Text("Проверяем доступность прогноза…")
+-                        WeatherForecastResult.NotConfigured -> StatusCard(WeatherDataStatus.NOT_CONFIGURED, "Источник прогноза не подключён. Погодные значения не запрашиваются и не подставляются автоматически.")
++                        null -> if (forecastSourceConfigured) Text("Проверяем доступность прогноза…") else Unit
++                        WeatherForecastResult.NotConfigured -> if (forecastSourceConfigured) {
++                            StatusCard(WeatherDataStatus.NOT_CONFIGURED, "Источник прогноза не подключён. Погодные значения не запрашиваются и не подставляются автоматически.")
++                        } else Unit
+                         is WeatherForecastResult.Unavailable -> StatusCard(WeatherDataStatus.UNAVAILABLE, current.message)
+                         is WeatherForecastResult.Failure -> StatusCard(WeatherDataStatus.ERROR, current.message)
+                     }
+-                    if (selectedLocation != null) {
++                    if (showForecastRefresh) {
+                         OutlinedButton(onClick = ::recheckForecast, enabled = canRefreshForecast,
+                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                             Text(if (forecastRead.refreshing) "Проверяем обновление…" else "Проверить обновление прогноза")
+@@ -486,8 +499,9 @@ fun WeatherScreen(
+                 }
+                 WeatherSection.FORECAST, WeatherSection.HOURLY -> {
+                     WeatherSectionHeading(if (selectedSection == WeatherSection.FORECAST) "Прогноз" else "Почасовая погода", "Сохранённые наблюдения пользователя не являются прогнозом.")
+-                    if (selectedLocation == null) StatusCard(WeatherDataStatus.UNAVAILABLE, "Выбери место, чтобы проверить доступность источника.")
+-                    else when (val result = forecast) {
++                    if (selectedLocation == null) {
++                        if (forecastSourceConfigured) StatusCard(WeatherDataStatus.UNAVAILABLE, "Выбери место, чтобы проверить доступность источника.")
++                    } else when (val result = forecast) {
+                         is WeatherForecastResult.Available -> {
+                             val status = result.forecast.status(forecastClock)
+                             StatusCard(status, forecastStatusDetail(result, status, forecastClock))
+@@ -504,12 +518,14 @@ fun WeatherScreen(
+                             }
+                             page.points.forEach { WeatherForecastPointCard(it) }
+                         }
+-                        null -> Text("Проверяем доступность прогноза…")
+-                        WeatherForecastResult.NotConfigured -> StatusCard(WeatherDataStatus.NOT_CONFIGURED, "Прогноз пока недоступен. Ни один источник не подключён; данные не запрашиваются и не имитируются.")
++                        null -> if (forecastSourceConfigured) Text("Проверяем доступность прогноза…") else Unit
++                        WeatherForecastResult.NotConfigured -> if (forecastSourceConfigured) {
++                            StatusCard(WeatherDataStatus.NOT_CONFIGURED, "Прогноз пока недоступен. Ни один источник не подключён; данные не запрашиваются и не имитируются.")
++                        } else Unit
+                         is WeatherForecastResult.Unavailable -> StatusCard(WeatherDataStatus.UNAVAILABLE, result.message)
+                         is WeatherForecastResult.Failure -> StatusCard(WeatherDataStatus.ERROR, result.message)
+                     }
+-                    if (selectedLocation != null) {
++                    if (showForecastRefresh) {
+                         OutlinedButton(onClick = ::recheckForecast, enabled = canRefreshForecast,
+                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                             Text(if (forecastRead.refreshing) "Проверяем обновление…" else "Проверить обновление прогноза")
+diff --git a/app/src/test/java/ru/dikora/app/ui/HomeMeasuredGeometryTest.kt b/app/src/test/java/ru/dikora/app/ui/HomeMeasuredGeometryTest.kt
+index 5769e06b3022b94adb1c764c1a7db4249aee4ce9..e6cd199b4dcc21404647661e8f79d44314515adf 100644
+--- a/app/src/test/java/ru/dikora/app/ui/HomeMeasuredGeometryTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/HomeMeasuredGeometryTest.kt
+@@ -126,6 +126,7 @@ class HomeMeasuredGeometryTest {
+                 val headerGap = minGap(menu, overview) ?: error("Header controls did not share a row")
+                 assertFalse("Header controls overlap", overlap)
+                 val first = firstViewportDiagnostics()
++                if (frame == frames.first()) assertHomeToolDisclosure(list)
+                 val query = auditCard(list, "Поиск по приложению", "Места, знания, планы и записи")
+                 val field = auditCard(list, "Полевой режим", "Инструменты выезда")
+                 println("HOME_GEOMETRY\t${if (dark) "dark" else "light"}\t${frame.w}x${frame.h}\t${(frame.font * 100).toInt()}" +
+@@ -140,6 +141,24 @@ class HomeMeasuredGeometryTest {
+         }
+     }
+ 
++    private fun assertHomeToolDisclosure(list: SemanticsNodeInteraction) {
++        for ((tag, label) in listOf("map" to "Карта", "weather" to "Погода", "field" to "Полевой режим")) {
++            val primary = hasTestTag("home-primary-$tag")
++            list.performScrollToNode(primary)
++            compose.onNode(primary and hasText(label) and hasClickAction()).assertIsDisplayed()
++        }
++        val toggle = hasTestTag("home-all-tools")
++        list.performScrollToNode(toggle)
++        compose.onNodeWithText("Создать маршрут").assertDoesNotExist()
++        compose.onNode(toggle and hasText("Все инструменты")).performScrollTo().performClick()
++        val createRoute = hasText("Создать маршрут") and hasClickAction()
++        list.performScrollToNode(createRoute)
++        compose.onNode(createRoute).performScrollTo().assertIsDisplayed()
++        list.performScrollToNode(toggle)
++        compose.onNode(toggle and hasText("Свернуть инструменты")).performScrollTo().performClick()
++        compose.onNodeWithText("Создать маршрут").assertDoesNotExist()
++    }
++
+     private fun anchor(description: String): Rect {
+         val target = compose.onNode(hasContentDescription(description) and hasClickAction()).assertIsDisplayed()
+         val bounds = fullBounds(target.fetchSemanticsNode()) ?: error("Clipped header action: $description")
+diff --git a/app/src/test/java/ru/dikora/app/ui/OfflineMapSourceRetryUiTest.kt b/app/src/test/java/ru/dikora/app/ui/OfflineMapSourceRetryUiTest.kt
+index 8adb13814f2ce8c55d7f0f2fca59d40d64c37055..7ce022cea58b44146c40165fc6bf1c921dc4221e 100644
+--- a/app/src/test/java/ru/dikora/app/ui/OfflineMapSourceRetryUiTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/OfflineMapSourceRetryUiTest.kt
+@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger
+ import java.util.Properties
+ import kotlinx.coroutines.flow.flowOf
+ import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertTrue
+ import org.junit.Rule
+ import org.junit.Test
+@@ -31,6 +32,46 @@ import ru.dikora.app.ui.theme.DikoraTheme
+ class OfflineMapSourceRetryUiTest {
+     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+ 
++    @Test fun firstMapShowsCatalogAndExplicitOnlineOptInBeforeViewport() {
++        val context = compose.activity.applicationContext
++        val preferences = context.getSharedPreferences("map_network", 0)
++        val onlineCalls = AtomicInteger()
++        compose.setContent {
++            DikoraTheme(darkTheme = false) {
++                PlacesScreen(
++                    repository = LocalPlaceRepository(LocalStore(context), InternalPlacePhotoStorage(context)),
++                    historySource = { flowOf(emptyList()) },
++                    placeVisitStore = PlaceVisitStore(context),
++                    onOpenOuting = {},
++                    onlineBasemapProvider = fakeSource(false, "SYNTHETIC_ONLINE", onlineCalls),
++                )
++            }
++        }
++        val catalog = "Открыть каталог карт"
++        val online = "Включить онлайн-карту"
++        compose.waitUntil(10_000) {
++            compose.onAllNodes(androidx.compose.ui.test.hasText("Настоящая карта пока не подключена"))
++                .fetchSemanticsNodes().isNotEmpty()
++        }
++        compose.onNodeWithText(catalog).assertIsDisplayed()
++        compose.onNodeWithText(online).assertIsDisplayed()
++        compose.onNodeWithText("Онлайн-карта передаёт серверу IP-адрес и область просмотра.").assertIsDisplayed()
++        assertFalse(preferences.getBoolean("enabled", false))
++        assertTrue("Online renderer entered before opt-in", onlineCalls.get() == 0)
++
++        compose.onNodeWithText(catalog).performClick()
++        compose.onNodeWithText("Локальный каталог карт").assertIsDisplayed()
++        compose.onNodeWithText("Импорт .map").assertIsDisplayed()
++        assertTrue("Catalog action started online renderer", onlineCalls.get() == 0)
++        assertFalse(preferences.getBoolean("enabled", false))
++        compose.onNodeWithText("Готово").performClick()
++
++        compose.onNodeWithText(online).performClick()
++        compose.waitUntil(10_000) { onlineCalls.get() > 0 }
++        assertTrue(preferences.getBoolean("enabled", false))
++        compose.onNodeWithText(catalog).assertDoesNotExist()
++    }
++
+     @Test fun selectedOfflineSourceCanBeRetriedWithoutSwitchingOnlineOrMutatingCatalog() {
+         val context = compose.activity.applicationContext
+         val owner = File(context.filesDir, "offline-map-catalog")
+@@ -74,6 +115,7 @@ class OfflineMapSourceRetryUiTest {
+                 compose.onAllNodes(androidx.compose.ui.test.hasText(blocked)).fetchSemanticsNodes().isNotEmpty()
+             }
+             compose.onNodeWithText("SYNTHETIC_ONLINE", substring = true).assertDoesNotExist()
++            compose.onNodeWithText("Открыть каталог карт").assertDoesNotExist()
+             compose.onNodeWithText(retry).assertExists("Retry button missing: $retry").assertIsDisplayed()
+             assertTrue("Offline renderer must not enter with a missing selected file", offlineCalls.get() == 0)
+             assertTrue("Online renderer must not enter with a blocked offline source", onlineCalls.get() == 0)
+diff --git a/app/src/test/java/ru/dikora/app/ui/WeatherExplicitRecheckUiTest.kt b/app/src/test/java/ru/dikora/app/ui/WeatherExplicitRecheckUiTest.kt
+index 1b57a0a08c5aec203f00eec45421e6f4a9cd1fc3..136a8615506da53d2d5a77c14c759c420b333543 100644
+--- a/app/src/test/java/ru/dikora/app/ui/WeatherExplicitRecheckUiTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/WeatherExplicitRecheckUiTest.kt
+@@ -69,6 +69,39 @@ class WeatherExplicitRecheckUiTest {
+         }
+     }
+ 
++    @Test fun unconfiguredFirstLaunchExplainsOfflineDiaryWithoutRefresh() {
++        showUnconfigured(WeatherSnapshot())
++        waitFor(hasText("Онлайн-прогноз не подключён.", substring = true))
++        compose.onNodeWithText(retry).assertDoesNotExist()
++        compose.onNodeWithText("Дневник").assertExists()
++    }
++
++    @Test fun unconfiguredProviderKeepsCacheButDoesNotOfferRefresh() {
++        val point = WeatherForecastPoint(1100L, temperatureC = 7.0)
++        val forecast = WeatherForecast(a.id, 1000L, 3500L, cacheMarker, "fixture attribution", current = point, daily = listOf(point))
++        showUnconfigured(WeatherSnapshot(locations = listOf(a), forecasts = listOf(forecast)))
++        waitFor(hasText(cacheMarker, substring = true))
++        compose.onNodeWithText("Онлайн-прогноз не подключён.", substring = true).assertExists()
++        compose.onNodeWithText(retry).assertDoesNotExist()
++    }
++
++    private fun showUnconfigured(snapshot: WeatherSnapshot) {
++        val context = ApplicationProvider.getApplicationContext<Context>()
++        val storage = object : WeatherStorage {
++            override fun load(): WeatherLoadResult =
++                WeatherLoadResult.Success(snapshot.locations, snapshot.observations, snapshot.forecasts)
++            override fun update(transform: (WeatherSnapshot) -> WeatherSnapshot): WeatherWriteResult =
++                error("Forecast read must not write")
++        }
++        val repository = WeatherRepository(storage, WeatherPhotoStore(context), forecastClock = { 2500L })
++        compose.setContent {
++            DikoraTheme(darkTheme = false) {
++                WeatherScreen(repository = repository, mapPlaces = emptyList(), mapLoadError = null,
++                    outings = emptyList(), plans = emptyList(), onOpenMapPlace = {}, onBack = {})
++            }
++        }
++    }
++
+     private fun cachedReceipt(): String =
+         compose.onNodeWithText(cacheMarker, substring = true).fetchSemanticsNode()
+             .config[SemanticsProperties.Text].single().text
+diff --git a/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt b/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt
+index 8b9d2b4f096d9973714fd1a2f4905a0782b9bf8a..33946f7107c3c7930cb5e770f65e9ecfbae2f808 100644
+--- a/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt
++++ b/app/src/test/java/ru/dikora/app/ui/screens/AiModelDownloadAdmissionTest.kt
+@@ -40,4 +40,12 @@ class AiModelDownloadAdmissionTest {
+         }
+         assertEquals(listOf(false to true), entries)
+     }
++
++    @Test fun wifiMustBeValidatedWithInternetAndWithoutVpn() {
++        assertTrue(isValidatedModelWifi(true, true, true, false))
++        assertFalse(isValidatedModelWifi(false, true, true, false))
++        assertFalse(isValidatedModelWifi(true, false, true, false))
++        assertFalse(isValidatedModelWifi(true, true, false, false))
++        assertFalse(isValidatedModelWifi(true, true, true, true))
++    }
+ }
+diff --git a/scripts/local/MapLayerPolicyChecks.kt b/scripts/local/MapLayerPolicyChecks.kt
+index d243b044110d13555f5a2f19822fc3b2d46745da..04f8277f79b6be97e75fd2783ac715ccafffb5a1 100644
+--- a/scripts/local/MapLayerPolicyChecks.kt
++++ b/scripts/local/MapLayerPolicyChecks.kt
+@@ -28,6 +28,12 @@ fun main() {
+     test("online provider incorrectly in offline slot is blocked") { decide(ready, false, ready, false, online, null) == unavailable }
+     test("offline provider incorrectly in online slot is blocked") { decide(ready, false, ready, true, missing, local) == unavailable }
+     test("blocked reason overrides otherwise available source") { decide(loading, true, ready, true, local) == unavailable }
++    test("first map setup shows when no usable source and no consent") { shouldShowMapSetupActions(missing, false, false, null) }
++    test("first map setup stays hidden during a blocked catalog read") { !shouldShowMapSetupActions(missing, false, false, mapSourceBlockReason(loading, false, loading)) }
++    test("first map setup stays hidden on a catalog read error") { !shouldShowMapSetupActions(missing, false, false, mapSourceBlockReason(failed, false, ready)) }
++    test("first map setup does not replace selected local file handling") { !shouldShowMapSetupActions(missing, false, true, null) }
++    test("first map setup stays hidden when consent is already given") { !shouldShowMapSetupActions(missing, true, false, null) }
++    test("first map setup stays hidden when offline source is usable") { !shouldShowMapSetupActions(local, false, true, null) }
+     test("offline summary uses attribution") { mapSourceSummary(local) == "Офлайн · local credit" }
+     test("online summary uses attribution") { mapSourceSummary(online) == "Онлайн · online credit" }
+     test("missing attribution identified") { mapSourceSummary(MapBasemapAvailability.Available(" ", true)) == "Офлайн · Источник не указан" }
