@@ -1,0 +1,125 @@
+diff --git a/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt b/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt
+index e2e8f72..ad5c7ef 100644
+--- a/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/BundledChukotkaDetail.kt
+@@ -67,6 +67,7 @@ internal fun BundledChukotkaDetail(
+     }
+ 
+     var file by remember(active) { mutableStateOf<File?>(null) }
++    var acceptanceRoadsVisible by remember(active) { mutableStateOf(true) }
+     fun fallback() {
+         if (selected == active) { unavailable = true; selected = null }
+     }
+@@ -91,7 +92,7 @@ internal fun BundledChukotkaDetail(
+     if (mapFile == null) {
+         Text("Открываем подробный слой…")
+     } else {
+-        val provider = remember(active, mapFile) {
++        val provider = remember(active, mapFile, acceptanceRoadsVisible) {
+             val bounds = active.bounds
+             val entry = OfflineMapCatalogEntry(
+                 id = "debug-chukotka-${active.id}-${active.sha256.take(12)}",
+@@ -100,7 +101,7 @@ internal fun BundledChukotkaDetail(
+                 coverage = OfflineMapCoverage(bounds.south, bounds.west, bounds.north, bounds.east),
+                 attribution = BundledChukotkaPilot.ATTRIBUTION,
+             )
+-            MapsforgeBasemapProvider(entry, mapFile)
++            MapsforgeBasemapProvider(entry, mapFile, acceptanceRoadsVisible)
+         }
+         val center = active.center
+         provider.Content(
+@@ -116,6 +117,11 @@ internal fun BundledChukotkaDetail(
+             onRendererError = { if (it.isNotBlank()) fallback() },
+         )
+     }
++    if (BuildConfig.DEBUG && BuildConfig.APPLICATION_ID == "ru.dikora.app.chukotkapilot" && mapFile != null) {
++        TextButton(onClick = { acceptanceRoadsVisible = !acceptanceRoadsVisible }) {
++            Text("DV test · переключить слой")
++        }
++    }
+     TextButton(onClick = { selected = null }, modifier = Modifier.heightIn(min = DikoraTokens.touchTarget)) {
+         Text("Вернуться к обзорной карте")
+     }
+diff --git a/app/src/main/java/ru/dikora/app/ui/map/MapsforgeMapProvider.kt b/app/src/main/java/ru/dikora/app/ui/map/MapsforgeMapProvider.kt
+index 2a4648e..ea58330 100644
+--- a/app/src/main/java/ru/dikora/app/ui/map/MapsforgeMapProvider.kt
++++ b/app/src/main/java/ru/dikora/app/ui/map/MapsforgeMapProvider.kt
+@@ -37,6 +37,8 @@ import org.mapsforge.map.android.graphics.AndroidGraphicFactory
+ import org.mapsforge.map.android.util.AndroidUtil
+ import org.mapsforge.map.android.view.MapView
+ import org.mapsforge.map.layer.Layer
++import org.mapsforge.map.layer.renderer.TileRendererLayer
++import ru.dikora.app.BuildConfig
+ import org.mapsforge.map.layer.overlay.Marker
+ import org.mapsforge.map.reader.MapFile
+ import org.mapsforge.map.rendertheme.internal.MapsforgeThemes
+@@ -52,7 +54,8 @@ import kotlin.math.sqrt
+ 
+ class MapsforgeBasemapProvider(
+     private val entry: OfflineMapCatalogEntry?,
+-    private val mapFile: File?
++    private val mapFile: File?,
++    private val acceptanceRoadsVisible: Boolean? = null,
+ ) : MapBasemapProvider {
+     override val availability: MapBasemapAvailability = when {
+         entry == null || mapFile == null -> MapBasemapAvailability.Unavailable("Сначала импортируйте, проверьте и активируйте локальный файл Mapsforge .map.")
+@@ -81,6 +84,7 @@ class MapsforgeBasemapProvider(
+             MapsforgeMapSurface(
+                 file = file,
+                 entry = selectedEntry,
++                acceptanceRoadsVisible = acceptanceRoadsVisible,
+                 request = request,
+                 modifier = modifier,
+                 onPlaceSelected = onPlaceSelected,
+@@ -95,6 +99,7 @@ class MapsforgeBasemapProvider(
+ private fun MapsforgeMapSurface(
+     file: File,
+     entry: OfflineMapCatalogEntry,
++    acceptanceRoadsVisible: Boolean?,
+     request: MapViewRequest,
+     modifier: Modifier,
+     onPlaceSelected: (String) -> Unit,
+@@ -104,6 +109,7 @@ private fun MapsforgeMapSurface(
+     val viewContext = LocalContext.current
+     val context = viewContext.applicationContext
+     val currentRequest by rememberUpdatedState(request)
++    val currentAcceptanceVisible by rememberUpdatedState(acceptanceRoadsVisible)
+     val currentOnPlaceSelected by rememberUpdatedState(onPlaceSelected)
+     val currentOnViewportChanged by rememberUpdatedState(onViewportChanged)
+     val currentOnRendererError by rememberUpdatedState(onRendererError)
+@@ -158,6 +164,7 @@ private fun MapsforgeMapSurface(
+                   )
+               }
+               syncPlaceMarkers(view, currentRequest, coverage, currentOnPlaceSelected, context)
++              view.updateBundledAcceptance(entry.id, currentAcceptanceVisible)
+           }
+         )
+       }
+@@ -224,6 +231,7 @@ private fun MapsforgeMapSurface(
+                     view.rotate(Rotation(camera.rotationDegrees, view.width / 2f, view.height / 2f))
+                 }
+                 renderMessage = null
++                view.updateBundledAcceptance(entry.id, currentAcceptanceVisible)
+             }
+         } catch (cancelled: CancellationException) {
+             candidate?.close()
+@@ -275,6 +283,19 @@ private fun MapsforgeMapSurface(
+ 
+ }
+ 
++// TEST RUNNER ONLY: this patch must not travel with product or normal debug builds.
++private fun MapView.updateBundledAcceptance(id: String, visible: Boolean?) {
++    if (!BuildConfig.DEBUG || BuildConfig.APPLICATION_ID != "ru.dikora.app.chukotkapilot" ||
++        visible == null || !id.startsWith("debug-chukotka-")
++    ) return
++    val roadLayer = layerManager.layers.filterIsInstance<TileRendererLayer>().singleOrNull() ?: return
++    if (roadLayer.isVisible != visible) roadLayer.setVisible(visible)
++    val pos = model.mapViewPosition
++    val center = pos.center
++    contentDescription = "DV_MF_V1 id=$id visible=${roadLayer.isVisible} z=${pos.zoomLevel} lat=${center.latitude} lon=${center.longitude} rotation=${mapRotation.degrees}"
++    importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES
++}
++
+ internal fun stopMapsforgeViewportObservation(view: MapView?, observer: org.mapsforge.map.model.common.Observer) {
+     view?.model?.mapViewPosition?.removeObserver(observer)
+ }
