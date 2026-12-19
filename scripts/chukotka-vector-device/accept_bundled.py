@@ -223,8 +223,10 @@ def run(args):
     try:
         require(sh("getprop","ro.kernel.qemu")=="1" and sh("getprop","ro.build.version.sdk")=="35"
                 and sh("getprop","ro.product.cpu.abi")=="x86_64", "wrong AVD image")
-        require(re.search(r"(?m)^(?:Override|Physical) size: 1080x2400$",sh("wm","size"))
-                and re.search(r"(?m)^(?:Override|Physical) density: 440$",sh("wm","density")),"AVD resolution/density not verified")
+        display_size, display_density = sh("wm","size"), sh("wm","density")
+        (args.out/"display.txt").write_text(display_size+"\n"+display_density+"\n")
+        require(re.search(r"(?m)^(?:Override|Physical) size: 1080x2400$",display_size)
+                and re.search(r"(?m)^(?:Override|Physical) density: 440$",display_density),"AVD resolution/density not verified")
         require("package:" in sh("pm","path",PKG), "exact app ID not installed")
         offline()
         result["last_stage"]="guest and region"
