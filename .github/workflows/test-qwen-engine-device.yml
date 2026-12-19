@@ -120,6 +120,10 @@ jobs:
           mkdir -p ../evidence
           git write-tree > ../evidence/candidate-tree.txt
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'ndk;26.3.11579264' 'cmake;3.22.1' 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          # Isolate this single instrumentation probe from the application's regular
+          # device test suite. The exact product sources and their Git index remain intact.
+          test -f app/src/androidTest/java/ru/dikora/app/data/export/ExportImageDeviceCodecTest.kt
+          mv app/src/androidTest "$(mktemp -d)/original-androidTest"
           python3 ../tools/scripts/qwen-engine-device/add-instrumentation.py ../tools/scripts/qwen-engine-device/QwenOfflineInstrumentation.kt
           git diff --check
           bash scripts/ci/provision-llama-source.sh
