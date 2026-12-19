@@ -78,6 +78,15 @@ jobs:
           e8de3cb897ad6d51dc2e73638f2ceaf5cc0c922f7f683b83210ddf6f6aed5052 map-offline-place-search.patch
           REGIONS
           test "$(git write-tree)" = 00e7685639a5862c825219cbc057254a8c213223
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            echo "$hash  $patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'NEXT'
+          37c273ac6a5e4a79739823a9930b6a93d269dbd45f82c307a33b955e2d9dc8bb encyclopedia-fish-v39.patch
+          0d0314a2ad54d7b23b7c0da0f4e601730625e403b600fde80f2aa5943c358b1f map-search-field-test.patch
+          NEXT
+          test "$(git write-tree)" = c43ed07b80334ab345d92da9ac88e36ed2c9b450
           git diff --check && git diff --cached --check
       - name: Build with Android SDK 35
         working-directory: candidate
@@ -100,7 +109,7 @@ jobs:
           grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*26[.]3[.]11579264[[:space:]]*$' "$ANDROID_HOME/ndk/26.3.11579264/source.properties"
           bash scripts/ci/provision-llama-source.sh
           mkdir -p "$RUNNER_TEMP/prototype"
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a :app:testDebugUnitTest --tests 'ru.dikora.app.ui.StarterBasemapOverviewUiTest.firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn' :app:assembleDebug
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=arm64-v8a -ProbolectricRepoUrl=https://maven-central.storage-download.googleapis.com/maven2 :app:testDebugUnitTest --tests 'ru.dikora.app.ui.StarterBasemapOverviewUiTest.firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn' :app:assembleDebug
           python3 - <<'PY'
           import os
           from pathlib import Path
