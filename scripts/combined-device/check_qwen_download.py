@@ -45,13 +45,26 @@ def run(serial,pkg,out):
             if result: return result
             time.sleep(2)
         raise AssertionError(why)
+    def find(root,label):
+        choices=tap_targets(root,pkg,label)
+        if len(choices)>1: raise AssertionError("ambiguous app control: "+label)
+        return next(iter(choices)) if choices else None
     def click(label):
-        def match(root):
-            a=tap_targets(root,pkg,label)
-            if len(a)>1: raise AssertionError("ambiguous app control: "+label)
-            return next(iter(a)) if a else None
-        x,y=poll(match,30,"app control not found: "+label)
+        x,y=poll(lambda root:find(root,label),30,"app control not found: "+label)
         sh("input","tap",str(x),str(y))
+    def shown(root,label):
+        return any(n.get("package")==pkg and n.get("text")==label for n in root.iter("node"))
+    def get_install_button(target):
+        for i in range(5):
+            root=ui()
+            option=find(root,target)
+            if option:
+                sh("input","tap",str(option[0]),str(option[1]))
+                return
+            if i<4:
+                sh("input","swipe","535","1290","535","920","360")
+                time.sleep(0.7)
+        raise AssertionError("Qwen install button not visible in setup dialog after scrolling")
     try:
         if sh("getprop","ro.kernel.qemu")!="1" or sh("getprop","ro.build.version.sdk")!="35":
             raise RuntimeError("Wrong Android environment")
@@ -64,12 +77,17 @@ def run(serial,pkg,out):
         stage="drawer"
         click("Открыть меню")
         click("ИИ-помощник")
+        stage="setup dialog"
+        click("Настроить локальную модель Qwen")
+        t=poll(lambda t:t if shown(t,"Локальная модель Qwen") else None,20,"Qwen setup dialog did not open")
+        (out/"before-install.xml").write_bytes(ET.tostring(t,encoding="utf-8"))
         stage="wifi-only UI action"
         if sh("settings","get","global","wifi_on")!="1":
             raise AssertionError("Arguably metered fallback was not authorized")
-        click("Установить Qwen (491 МБ)")
+        get_install_button("Установить Qwen (491 МБ)")
+        sh("input","swipe","535","920","535","1290","360")
         stage="waiting for verified candidate"
-        t=poll(lambda x:x if any(n.get("package")==pkg and n.get("text")==READY for n in x.iter("node")) else None,420,"App did not confirm a verified download")
+        t=poll(lambda x:x if shown(x,READY) else None,420,"App did not confirm a verified download")
         (out/"installed.xml").write_bytes(ET.tostring(t,encoding="utf-8"))
         stage="file integrity"
         size=sh("run-as",pkg,"stat","-c","%s",MODEL)
