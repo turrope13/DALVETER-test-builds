@@ -77,6 +77,18 @@ def point(n):
 def tap(*labels):
     adb("shell", "input", "tap", *point(wait(lambda r: find(r,labels), 20, "/".join(labels))))
 
+def tap_welcome(label):
+    for attempt in range(7):
+        r=hierarchy()
+        node=find(r,(label,))
+        if node is not None:
+            adb("shell","input","tap",*point(node))
+            return
+        if attempt < 6:
+            adb("shell","input","swipe","535","1960","535","1000","380")
+            time.sleep(1)
+    raise AssertionError("Welcome control not visible after bounded scrolling: " + label)
+
 def type_unicode(query):
     import shlex
     command = "am instrument -w -e query " + shlex.quote(query) + " ru.dalveter.probe/.SearchInput"
@@ -148,11 +160,16 @@ def main(stage):
         assert b"Status: ok" in adb("shell","am","start","-W","-n",PKG+"/ru.dikora.app.MainActivity",timeout=35)
         if stage == "before":
             current = "guest"
-            tap("Выбрать регион")
-            wait(lambda r:find(r,("Поиск региона",)) is not None,20,"region search")
+            wait(lambda r:any("DALVETER" in value(n) or "Выбрать регион" in value(n) for n in nodes(r)),
+                 100,"welcome")
+            tap_welcome("Выбрать регион")
+            wait(lambda r:find(r,("Поиск региона",)) is not None,25,"region search")
             type_unicode("калининград")
-            tap("Калининградская область")
-            tap("Продолжить как гость")
+            tap_welcome("Калининградская область")
+            wait(lambda r:(find(r,("Калининградская область",)) is not None
+                           and find(r,("Поиск региона",)) is None),30,"region saved in welcome")
+            tap_welcome("Продолжить как гость")
+            wait(lambda r:find(r,("Карта",)) is not None,65,"guest Home")
         current = "assistant"
         open_assistant()
         wait(lambda r:find(r,("Отправить",)) is not None or any(value(n).startswith("Вопрос ·") for n in nodes(r)),25,"assistant composer")
@@ -177,6 +194,15 @@ def main(stage):
         assert offline(), "Network isolation changed during generation"
         evidence.update(result="PASS_NATIVE_OFFLINE_GENERATION", response_characters=count, offline_after=True)
     finally:
+        # Last-screen labels aid UI selector triage. The fixture has no personal data;
+        # avoid recording any generated output or query text.
+        if current in ("launch","guest","assistant") and evidence["result"]=="FAIL":
+            try:
+                allowed = {"Выбрать регион","Поиск региона","Калининградская область",
+                           "Продолжить как гость","Карта","Все инструменты","ИИ-помощник"}
+                evidence["visible_known_controls"] = sorted({value(n) for n in nodes(hierarchy())} & allowed)
+            except Exception:
+                pass
         evidence["last_stage"]=current
         (out/f"qwen-{stage}.json").write_text(json.dumps(evidence, indent=2)+"\n")
 
