@@ -95,13 +95,14 @@ def main():
         require(local.is_file() and local.stat().st_size <= 1024*1024,"fixture unavailable/too large")
         adb("push",local,"/sdcard/Download/"+name,timeout=30)
     launch()
-    def guest():
-        r=tree()
-        ns=matching(r,a.package,"Продолжить как гость")
-        if ns: return ns[0]
-        # Fixed resolution comes from the pinned emulator recipe.
-        sh("input","swipe",535,1990,535,850,420)
-    tap(poll(guest,"clean guest button",65))
+    click(a.package,"Выбрать регион")
+    poll(lambda:matching(tree(),a.package,"Поиск региона"),"region field")
+    typed=adb("shell","am","instrument","-w","ru.dalveter.probe/.SearchInput",timeout=40)
+    require(b"UNICODE_QUERY_SET" in typed and b"INSTRUMENTATION_CODE: -1" in typed,"region input failed")
+    click(a.package,"Калининградская область")
+    poll(lambda:(r if matching(r,a.package,"Калининградская область") and
+         not matching(r,a.package,"Поиск региона") else None) if (r:=tree()) is not None else None,"region saved")
+    click(a.package,"Продолжить как гость")
     def map_tab():
         ns=matching(tree(),a.package,"Карта")
         return max(ns,key=lambda n:bounds(n)[3]) if ns else None
