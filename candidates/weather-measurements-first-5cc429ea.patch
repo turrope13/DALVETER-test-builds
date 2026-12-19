@@ -1,0 +1,98 @@
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt b/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
+index 6df22d1..1d65ba3 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/MetCityPilotForecast.kt
+@@ -4,10 +4,14 @@ import android.net.ConnectivityManager
+ import android.net.NetworkCapabilities
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
++import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.Text
+ import androidx.compose.runtime.*
++import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.semantics.heading
++import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.Lifecycle
+ import androidx.lifecycle.LifecycleEventObserver
+@@ -95,7 +99,12 @@ private fun MetCityPilotForCenter(
+     }
+ 
+     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+-        Text("Прогноз · ${center.label}")
++        Text(
++            "Прогноз · ${center.label}",
++            modifier = Modifier.semantics { heading() },
++            style = MaterialTheme.typography.titleLarge
++        )
++        loaded?.let { render(it) }
+         Text("Нажатие передаст MET Norway IP-адрес и координаты этого населённого пункта, не GPS.")
+         OutlinedButton(enabled = foreground && !isRefreshing, onClick = click@{
+             if (isRefreshing || !inUse.get()) return@click
+@@ -150,6 +159,5 @@ private fun MetCityPilotForCenter(
+             }
+         }) { Text(if (isRefreshing) "Получаем прогноз…" else "Получить прогноз") }
+         message?.let { Text(it) }
+-        loaded?.let { render(it) }
+     }
+ }
+diff --git a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+index f83daa4..c9d7f35 100644
+--- a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+@@ -353,7 +353,8 @@ fun WeatherScreen(
+         DikoraExpeditionHeader(
+             title = "Погода",
+             assetPath = "visual/bg_overcast_mountain_river.webp",
+-            subtitle = "Погода и личные наблюдения · локально",
++            subtitle = if (selectedSection == WeatherSection.NOW && metCityPilotEnabled()) ""
++                else "Погода и личные наблюдения · локально",
+             icon = Icons.Rounded.Cloud,
+             onBack = onBack
+         )
+@@ -380,7 +381,7 @@ fun WeatherScreen(
+             }
+             when (selectedSection) {
+                 WeatherSection.NOW -> {
+-                    WeatherSectionHeading("Погода сейчас", "Здесь показываются только данные, реально полученные от подключённого источника.")
++                    if (!metCityPilotEnabled()) WeatherSectionHeading("Погода сейчас", "Здесь показываются только данные, реально полученные от подключённого источника.")
+                     MetCityPilotForecast { available ->
+                         // A pilot result can arrive before this parent recomposes or its next tick fires.
+                         val pilotNow = forecastClockTick.value.let { repository.forecastTimeNow() }
+@@ -389,10 +390,14 @@ fun WeatherScreen(
+                                 "Время получения прогноза ещё не наступило по часам устройства. Проверь дату и время.")
+                         } else {
+                             val status = available.forecast.status(pilotNow)
+-                            StatusCard(status, forecastStatusDetail(available, status, pilotNow))
++                            if (status == WeatherDataStatus.STALE) {
++                                Text(WeatherDataStatus.STALE.label, style = MaterialTheme.typography.titleSmall,
++                                    fontWeight = FontWeight.Bold)
++                            }
+                             val point = available.forecast.nearbySample(pilotNow)?.point
+                                 ?: available.forecast.hourly.lastOrNull { it.time <= pilotNow && forecastPointHasData(it) }
+                             point?.let { WeatherForecastPointCard(it) }
++                            PilotForecastSource(available, status, pilotNow)
+                         }
+                     }
+                     CurrentLocationCard(
+@@ -764,6 +769,18 @@ private fun forecastStatusDetail(
+     append(" · ${forecastValidityLabel(result.forecast, status, now)} · ${result.forecast.attribution}")
+ }
+ 
++@Composable
++private fun PilotForecastSource(result: WeatherForecastResult.Available, status: WeatherDataStatus, now: Long) {
++    var expanded by remember(result.forecast.locationId) { mutableStateOf(false) }
++    TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
++        val action = if (expanded) "Скрыть детали" else "Сроки и лицензия"
++        Text("Источник: MET Norway / CC BY 4.0 · $action")
++    }
++    if (expanded) {
++        Text(forecastStatusDetail(result, status, now), style = MaterialTheme.typography.bodyMedium)
++    }
++}
++
+ private data class ForecastRead(val result: WeatherForecastResult?, val refreshing: Boolean = false, val completedRefresh: Int? = null)
+ 
+ @Composable
