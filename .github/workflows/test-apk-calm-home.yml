@@ -1,6 +1,9 @@
 name: DALVETER calm home and expanded encyclopedia
 on:
-  workflow_dispatch:
+  workflow_run:
+    workflows: ['DALVETER integrated map, weather and assistant pilot']
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +12,7 @@ concurrency:
 
 jobs:
   native-debug-prototype:
-    if: ${{ false }}
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == 'turrope13/DALVETER-test-builds' && github.event.workflow_run.head_sha == 'bdeb4229f9231cdfd1730ff250e854b755c14e5a'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -53,10 +56,10 @@ jobs:
           echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
           git apply --index --whitespace=error-all "$patch"
           test "$(git write-tree)" = 973bfa04fdc023965fb03fba4eee52c789ce3d86
-          supplement=../control/candidates/quiet-home-trail-icons-birds.patch
-          echo "6ef936c0851df06838b82340df60414e61c696a6c7d9f6d00bc4cc0002d7eadc  $supplement" | sha256sum -c
+          supplement=../control/candidates/quiet-home-field-icons-v2-weather-birds.patch
+          echo "5fb9833d81885b9c376119546b0d263ba25e7c35150a3c615f0513e0526ed6d5  $supplement" | sha256sum -c
           git apply --index --whitespace=error-all "$supplement"
-          test "$(git write-tree)" = ced975b2b03b703da455ff26d6aba2ff312c1f2f
+          test "$(git write-tree)" = b3c01beee3fefb32a21e91e0b886ab7adf214137
           git diff --check && git diff --cached --check
       - name: Build with Android SDK 35
         working-directory: candidate
