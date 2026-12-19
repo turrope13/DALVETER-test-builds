@@ -1,0 +1,127 @@
+diff --git a/app/src/main/assets/knowledge/catalog-v1.json b/app/src/main/assets/knowledge/catalog-v1.json
+index 3edf7db..1263c62 100644
+--- a/app/src/main/assets/knowledge/catalog-v1.json
++++ b/app/src/main/assets/knowledge/catalog-v1.json
+@@ -1,5 +1,5 @@
+ {
+-  "revision": 38,
++  "revision": 39,
+   "articles": [
+     {
+       "id": "fish-perch-eu",
+@@ -14868,6 +14868,102 @@
+           "sourceUrl": "https://magterra.ru/new/wp-content/uploads/2025/03/KNIZhKA-NA-site.pdf#page=55"
+         }
+       ]
++    },
++    {
++      "id": "fish-common-minnow",
++      "title": "Гольян обыкновенный",
++      "category": "FISH",
++      "summary": "Небольшая стайная рыба с вытянутым телом; рисунок боков меняется.",
++      "body": "У гольяна мелкая чешуя и небольшой рот на конце головы. Бока обычно светлее спины; на них могут быть поперечные тёмные полосы. Сочетайте рисунок, форму тела и положение рта: окраска сама по себе ненадёжна.",
++      "regionalNotes": "Музей-заповедник «Кижи» приводит этот вид для Онежского озера в Карелии, включая шхеры и открытую воду. Это региональный пример, а не полный ареал.",
++      "seasonalNotes": "В период размножения самцы могут темнеть, а нижняя часть тела краснеет.",
++      "sourceTitle": "Музей-заповедник «Кижи» — каталог природы Кижских шхер",
++      "sourceUrl": "https://site.kizhi.karelia.ru/nature/ryibyi/24",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 39,
++      "isArchived": false,
++      "regions": [
++        "NORTHWEST"
++      ],
++      "scientificName": "Phoxinus phoxinus",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://site.kizhi.karelia.ru/nature/ryibyi/24"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://site.kizhi.karelia.ru/nature/ryibyi/24"
++        }
++      ]
++    },
++    {
++      "id": "fish-sunbleak",
++      "title": "Верховка",
++      "category": "FISH",
++      "summary": "Мелкая стайная рыба водоёмов со слабым течением.",
++      "body": "В региональном справочнике обычная длина указана около 4–6 см. Верховка держится группами и питается планктоном и насекомыми. Малый размер не отличает её от молоди других рыб: по одному наблюдению за стайкой вид подтвердить нельзя.",
++      "regionalNotes": "Татарская энциклопедия описывает вид для бассейна Волги; характерные водоёмы — небольшие озёра, пруды и спокойные участки рек и водохранилищ.",
++      "seasonalNotes": "По региональному справочнику размножение приходится на конец весны и первую половину лета.",
++      "sourceTitle": "Татарская энциклопедия TATARICA — региональный справочник",
++      "sourceUrl": "https://tatarica.org/ru/razdely/priroda/zhivotnyj-mir/verhovka",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 39,
++      "isArchived": false,
++      "regions": [
++        "VOLGA"
++      ],
++      "scientificName": "Leucaspius delineatus",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://tatarica.org/ru/razdely/priroda/zhivotnyj-mir/verhovka"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://tatarica.org/ru/razdely/priroda/zhivotnyj-mir/verhovka"
++        }
++      ]
++    },
++    {
++      "id": "fish-siberian-stone-loach",
++      "title": "Сибирский усатый голец",
++      "category": "FISH",
++      "summary": "Вытянутая пятнистая пресноводная рыба с шестью усиками вокруг рта.",
++      "body": "У гольца небольшой рот и почти незаметная чешуя. Тело удлинённое; на коричневато-зелёном фоне заметны тёмные пятна. При сравнении учитывайте форму тела и усики вместе: по одному признаку легко спутать близкие виды.",
++      "regionalNotes": "Институт биологических проблем Севера ДВО РАН отмечает вид в Магаданской области в бассейне Колымы, прежде всего в реках с течением и галечным дном.",
++      "seasonalNotes": "В справочнике Магаданской области указан летний нерест; сроки для других регионов здесь не оцениваются.",
++      "sourceTitle": "Институт биологических проблем Севера ДВО РАН — рыбы Магаданской области",
++      "sourceUrl": "https://www.ibpn.ru/barbatula-toni",
++      "sourceStatus": "PARTIALLY_VERIFIED",
++      "verifiedAt": 1797638400000,
++      "isOfflineAvailable": true,
++      "catalogRevision": 39,
++      "isArchived": false,
++      "regions": [
++        "FAR_EAST"
++      ],
++      "scientificName": "Barbatula toni",
++      "evidence": [
++        {
++          "kind": "TAXONOMY",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://www.ibpn.ru/barbatula-toni"
++        },
++        {
++          "kind": "RUSSIAN_OCCURRENCES",
++          "checkedOn": "2026-12-19",
++          "sourceUrl": "https://www.ibpn.ru/barbatula-toni"
++        }
++      ]
+     }
+   ]
+ }
+diff --git a/research/reports/2026-12-19_FRESHWATER_FISH_CATALOG_001.md b/research/reports/2026-12-19_FRESHWATER_FISH_CATALOG_001.md
+new file mode 100644
+index 0000000..be15f3f
+--- /dev/null
++++ b/research/reports/2026-12-19_FRESHWATER_FISH_CATALOG_001.md
+@@ -0,0 +1,7 @@
++# Каталог DALVETER: три пресноводные рыбы
++
++- [Гольян обыкновенный — музей-заповедник «Кижи»](https://site.kizhi.karelia.ru/nature/ryibyi/24): научное название, видимые признаки, сезонная окраска и присутствие в Карелии.
++- [Верховка — Татарская энциклопедия TATARICA](https://tatarica.org/ru/razdely/priroda/zhivotnyj-mir/verhovka): научное название, обычно наблюдаемые размеры, стайность, местообитание и бассейн Волги.
++- [Сибирский усатый голец — ИБПС ДВО РАН](https://www.ibpn.ru/barbatula-toni): научное название, признаки, местообитание и присутствие в бассейне Колымы.
++
++База: каталог v38 (690 карточек). Все старые записи сохранены без изменений. Новые карточки содержат региональные примеры, не полные ареалы; статус «Проверен частично». Нет фото, координат, советов о добыче или пищевом использовании. Офлайн-аудит: 693 карточки, 133 обложки, 0 ошибок целостности; Android не проверялся.
