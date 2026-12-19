@@ -1,0 +1,38 @@
+--- a/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
++++ b/app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt
+@@ -772,7 +772,7 @@
+         }
+         val point = available.forecast.nearbySample(pilotNow)?.point
+             ?: available.forecast.hourly.lastOrNull { it.time <= pilotNow && forecastPointHasData(it) }
+-        point?.let { WeatherForecastPointCard(it) }
++        point?.let { WeatherForecastPointCard(it, fullWidthTemperature = true) }
+         PilotForecastSource(available, status, pilotNow)
+     }
+ }
+@@ -857,12 +857,24 @@
+ )
+ 
+ @Composable
+-private fun WeatherForecastPointCard(point: ru.dikora.app.data.weather.WeatherForecastPoint) {
++private fun WeatherForecastPointCard(
++    point: ru.dikora.app.data.weather.WeatherForecastPoint,
++    fullWidthTemperature: Boolean = false,
++) {
+     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp), shape = DikoraTokens.cardRadius, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+         Column(Modifier.padding(12.dp)) {
+             Text(formatWeatherForecastTime(point.time), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+             point.temperatureC?.let { temperature ->
+-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                if (fullWidthTemperature) {
++                    Text("Температура", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
++                    Text(
++                        "${formatNumber(temperature)} °C",
++                        modifier = Modifier.fillMaxWidth(),
++                        style = MaterialTheme.typography.headlineMedium,
++                        fontWeight = FontWeight.Bold,
++                        color = MaterialTheme.colorScheme.primary,
++                    )
++                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                     DalveterAssetIcon(R.drawable.dv_weather_metric_temperature, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                     Column(Modifier.weight(1f)) {
+                         Text("${formatNumber(temperature)} °C", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
