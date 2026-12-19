@@ -142,7 +142,9 @@ jobs:
           p.write_text(s.replace(anchor, anchor+'    buildTypes { getByName("debug") { applicationIdSuffix = ".chukotkapilot" } }\n',1))
           PY
           bash scripts/ci/provision-llama-source.sh
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=true -PdalveterNativeAbi=x86_64 :app:assembleDebug
+          # Isolate native + debug suffix compilation from earlier JVM incremental artifacts.
+          bash gradlew --no-daemon --max-workers=2 :app:clean
+          bash gradlew --no-daemon --max-workers=2 --no-build-cache -Pkotlin.incremental=false -PdalveterNativeAi=true -PdalveterNativeAbi=x86_64 :app:assembleDebug
           unzip -Z1 app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/entries.txt"
           grep -Fx lib/x86_64/libdikora_llama_jni.so "$RUNNER_TEMP/entries.txt"
           ! grep -Ei '\.gguf$' "$RUNNER_TEMP/entries.txt"
