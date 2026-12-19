@@ -91,6 +91,14 @@ jobs:
           echo "05ff8289af239de5b320f537663611e690b58dadf53f03cd6f4a682ee6bd5986  $patch" | sha256sum -c
           git apply --index --whitespace=error-all "$patch"
           test "$(git write-tree)" = 32fe34fc465d2c9ade0c7656f8a044a2888485fd
+          patch=../control/candidates/forecast-display-clock-fix.patch
+          echo "2abb48fa9666df4de54e58263596ff80da247082ca2c266b4d535ae00d89bd02  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = ba8d0bea86d6a7db5ac41f37397555110223571e
+          patch=../control/candidates/ai-qwen-first-use.patch
+          echo "519ef4fba460633c8e05103486acaef31efa31ca6d0249b35821445037d96264  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 5cc429ea305e6ef75a4c7ff0b5a979a4b9085071
           git diff --check && git diff --cached --check
       - name: Build disposable emulator package
         working-directory: candidate
@@ -177,7 +185,7 @@ jobs:
                 AccessibilityNodeInfo field=find(ui.getRootInActiveWindow());
                 if (field!=null) {
                   Bundle text=new Bundle();
-                  text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "чукот");
+                  text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "калининград");
                   if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,text)) {
                     report.putString("result","UNICODE_QUERY_SET");
                     finish(Activity.RESULT_OK,report); return;
@@ -200,7 +208,7 @@ jobs:
           "$bt/apksigner" sign --ks probe-signing.p12 --ks-key-alias probe --ks-pass pass:test-only-probe --key-pass pass:test-only-probe --out probe.apk probe-aligned.apk
           "$bt/apksigner" verify probe.apk
           adb install probe.apk
-      - name: Choose Chukotka and request an actual forecast once
+      - name: Choose Kaliningrad and request an actual forecast once
         timeout-minutes: 8
         run: |
           set -euo pipefail
@@ -232,14 +240,14 @@ jobs:
               typed=s.adb("shell","am","instrument","-w","ru.dalveter.probe/.SearchInput",timeout=30)
               (s.OUT/"region-query.txt").write_bytes(typed)
               assert b"UNICODE_QUERY_SET" in typed and b"INSTRUMENTATION_CODE: -1" in typed, typed
-              s.wait_for(lambda r:"Чукотский автономный округ" in s.labels(r),25,"Chukotka result")
-              tap_visible("Чукотский автономный округ")
-              s.wait_for(lambda r:"Чукотский автономный округ" in s.labels(r) and "Поиск региона" not in s.labels(r),30,"region saved in welcome")
+              s.wait_for(lambda r:"Калининградская область" in s.labels(r),25,"Kaliningrad result")
+              tap_visible("Калининградская область")
+              s.wait_for(lambda r:"Калининградская область" in s.labels(r) and "Поиск региона" not in s.labels(r),30,"region saved in welcome")
               tap_visible("Продолжить как гость")
               h=s.wait_for(s.home,60,"guest Home")
               s.capture("regional-home",h)
               tap_visible("Погода")
-              h=s.wait_for(lambda r:"Прогноз · Анадырь" in s.labels(r),60,"region-bound forecast")
+              h=s.wait_for(lambda r:"Прогноз · Калининград" in s.labels(r),60,"region-bound forecast")
               s.capture("weather-before-consent",h)
               assert not any("Источник:" in label and "MET" in label for label in s.labels(h))
               tap_visible("Получить прогноз")
@@ -253,8 +261,9 @@ jobs:
                       s.adb("shell","input","swipe","535","1870","535","1260","450")
               else:
                   raise AssertionError("Provider forecast did not become visible")
-              s.capture("weather-live-anadyr",weather)
-              (s.OUT/"result.txt").write_text("Android 35: explicit region selection, one user-driven request; actual MET provider UI for public Anadyr centre.\n")
+              s.capture("weather-live-kaliningrad",weather)
+              assert "Данные устарели" not in s.labels(weather), sorted(s.labels(weather))
+              (s.OUT/"result.txt").write_text("Android 35: explicit region selection, one user-driven request; actual MET provider UI for public Kaliningrad centre.\n")
           except Exception:
               try: s.capture("weather-failure",s.hierarchy())
               except Exception: pass
