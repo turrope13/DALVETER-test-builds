@@ -201,7 +201,13 @@ def run(args):
         raise AssertionError(f"offline setup not established: airplane={airplane!r} wifi={wifi!r} default_status={statuses!r}")
     def unicode(query):
         p=sh("am instrument -w -e query "+shlex.quote(query)+" ru.dalveter.probe/.SearchInput",timeout=30)
-        require("UNICODE_QUERY_SET" in p and "INSTRUMENTATION_CODE: -1" in p,"Unicode helper did not input query")
+        # The Android shell can format the Instrumentation stream differently.
+        # Prove the actual input in the active app instead of parsing a transport marker.
+        with (args.out/"unicode-probe.txt").open("a",encoding="utf-8") as receipt:
+            receipt.write(p+"\n")
+        poll(lambda t:any(n.get("class")=="android.widget.EditText"
+                          and n.get("focused")=="true" and n.get("text")==query
+                          for n in app_nodes(t)), "exact Unicode query in the focused application input")
     def find_key():
         def find(t):
             fields=[n for n in app_nodes(t) if "EditText" in n.get("class","") and n.get("focusable")=="true"]
