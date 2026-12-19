@@ -1,0 +1,79 @@
+name: Check regional onboarding and settings
+on:
+  push:
+    paths: ['.github/workflows/test-region-onboarding.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dalveter-region-onboarding
+  cancel-in-progress: false
+
+jobs:
+  focused-android-jvm:
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DALVETER_CI_MAVEN_MIRROR: '1'
+    steps:
+      - name: Fetch candidate patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: control
+          persist-credentials: false
+      - name: Fetch pinned public DALVETER
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: turrope13/DALVETER
+          ref: 9e49c54cab6221153333bf6e62e6b834afd32909
+          path: candidate
+          persist-credentials: false
+      - name: Apply exact patch and prepare Android tooling
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 9e49c54cab6221153333bf6e62e6b834afd32909
+          test "$(git rev-parse HEAD^{tree})" = 0d4f95119f9e9daf6afae99a9005a82259073f97
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            printf '%s  %s\n' "$hash" "$patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'PATCHES'
+          2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac usability-weatherpilot-combined-9e49.patch
+          5fb9833d81885b9c376119546b0d263ba25e7c35150a3c615f0513e0526ed6d5 quiet-home-field-icons-v2-weather-birds.patch
+          f025e74a09061c8cf72e4f811e5c0b03e11a98ecd3f203d4d68e501e4cf26fba online-map-import-fix.patch
+          5131b55656891b8f3c26a128c62a94033fac4801186ddbae7f8a5d50669f6e31 russia-launch-repair.patch
+          e09dd80a52a1bbb8e42333f05f78da406d5f8afe6165e6770cf4a3ac843e1833 region-selection-onboarding.patch
+          PATCHES
+          git diff --cached --check
+          git write-tree > candidate-tree.txt
+          grep -Fx 6f460f7b12a26d083b6e352587876e21e329a81b candidate-tree.txt
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          if ! test -s "$ANDROID_HOME/platforms/android-35/android.jar"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35'
+          fi
+      - name: Run focused Android JVM checks
+        working-directory: candidate
+        run: |
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false :app:testDebugUnitTest \
+            --tests 'ru.dikora.app.data.HomeRegionSettingTest' \
+            --tests 'ru.dikora.app.ui.WelcomeSaveFeedbackTest'
+      - name: Assert no packaged APK or AAB
+        if: always()
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          if test -d app/build; then test -z "$(find app/build -type f \( -name '*.apk' -o -name '*.aab' \) -print -quit)"; fi
+      - name: Upload source test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DALVETER-region-onboarding-tests
+          path: |
+            candidate/candidate-tree.txt
+            candidate/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          retention-days: 1
+          if-no-files-found: warn
