@@ -147,12 +147,19 @@ jobs:
           s.adb("shell","svc","wifi","disable")
           s.adb("shell","svc","data","disable")
           def check_offline(name):
-              wifi = s.adb("shell","settings","get","global","wifi_on").decode().strip()
-              airplane = s.adb("shell","settings","get","global","airplane_mode_on").decode().strip()
-              network = s.adb("shell","dumpsys","connectivity").decode().splitlines()
-              assert wifi == "0" and airplane == "1"
-              assert any(line.strip() == "Active default network: none" for line in network)
-              (s.OUT / (name+"-offline.txt")).write_text("airplane=1 wifi=0 default=none\n")
+              deadline = time.monotonic() + 42
+              while True:
+                  values = {k:s.adb("shell","settings","get","global",k).decode().strip()
+                            for k in ("airplane_mode_on", "wifi_on", "mobile_data")}
+                  network = s.adb("shell","dumpsys","connectivity").decode(errors="replace").splitlines()
+                  no_default = any(line.strip() == "Active default network: none" for line in network)
+                  verified = values["airplane_mode_on"] == "1" and values["wifi_on"] == "0" and no_default
+                  (s.OUT / (name+"-offline.txt")).write_text(f"{values}, no active default={no_default}, verified={verified}\n")
+                  if verified:
+                      return
+                  if time.monotonic() >= deadline:
+                      raise AssertionError(f"Offline not established: {values}, no default network: {no_default}")
+                  time.sleep(2)
           check_offline("before")
           result = s.adb("shell","am","start","-W","-n",s.PACKAGE+"/ru.dikora.app.MainActivity")
           assert b"Status: ok" in result, result
