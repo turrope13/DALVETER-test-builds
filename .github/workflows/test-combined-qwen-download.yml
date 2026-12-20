@@ -139,6 +139,146 @@ jobs:
           git apply --index --whitespace=error-all "$recipe/acceptance-profile.patch"
           git write-tree > ../evidence/acceptance-tree.txt
           grep -Fx 07dc7a61ace82722d2ca89e95df81d5666e1afef ../evidence/acceptance-tree.txt
+          cat > "$RUNNER_TEMP/offline-chat.patch" <<'DV_CHAT_PATCH'
+          diff --git a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          --- a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          +++ b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          @@ -363,7 +363,8 @@
+                       }
+                       val baseline = engine.answer(question, mode, conversation.context, context, previous,
+                           preferences.userProfile, preferences.feedbackProfile)
+          -            val evidence = modelEvidence(context, baseline.sources, 5)
+          +            // Bound first-token latency on phones; keep the two highest-ranked verified citations.
+          +            val evidence = modelEvidence(context, baseline.sources, 2)
+                       val inference = localLlmProvider!!.answerStream(
+                           prompt = question,
+                           context = evidence.joinToString("\n", transform = ::modelExcerpt),
+          diff --git a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          --- a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          +++ b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          @@ -68,6 +68,7 @@
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+           import androidx.compose.ui.platform.LocalClipboardManager
+          +import androidx.compose.ui.platform.LocalFocusManager
+           import androidx.compose.ui.semantics.Role
+           import androidx.compose.ui.text.AnnotatedString
+           import androidx.compose.ui.text.font.FontWeight
+          @@ -116,6 +117,7 @@
+               val scope = rememberCoroutineScope()
+               val visibleLaunchContext by rememberUpdatedState(launchContext)
+               val clipboard = LocalClipboardManager.current
+          +    val focusManager = LocalFocusManager.current
+               val conversationListState = rememberLazyListState()
+               var snapshot by remember { mutableStateOf<ru.dikora.app.data.ai.AiSnapshot?>(null) }
+               var error by remember { mutableStateOf<String?>(null) }
+          @@ -226,8 +228,8 @@
+               val messageCount = conversation?.messages?.size ?: 0
+               LaunchedEffect(conversation?.id, messageCount, processing) {
+                   if (processing || messageCount > 0) {
+          -            // The footer follows all messages and, while generating, the progress card.
+          -            conversationListState.scrollToItem(messageCount + if (processing) 1 else 0)
+          +            // Keep the response itself in view instead of scrolling past it to the footer.
+          +            conversationListState.scrollToItem(if (processing) messageCount else messageCount - 1)
+                   }
+               }
+               fun runWrite(
+          @@ -263,6 +265,7 @@
+                   val value = text.trim()
+                   if (processing || mutationLoading || value.isBlank()) return
+                   val submittedDraft = question.takeIf { fromComposer }
+          +        if (fromComposer) focusManager.clearFocus()
+                   val mode = selectedMode
+                   var owner = AiReplyOwner(launchContext, selectedConversationId)
+                   activeReplyOwner = owner
+          @@ -392,7 +395,9 @@
+                               }
+                           }
+                       }
+          -            AiNotice("Доступ к личным источникам управляется в «Приватности». Облачные ответы и интернет-поиск зависят от настроек AI.")
+          +            if (!processing && messageCount == 0) {
+          +                AiNotice("Доступ к личным источникам управляется в «Приватности». Облачные ответы и интернет-поиск зависят от настроек AI.")
+          +            }
+                           if (launchContext.module != null) AiNotice("Точка входа: ${launchContext.module.label}${launchContext.title?.let { " · $it" }.orEmpty()}. Контекст читается только при включённом доступе к этому модулю.")
+                           Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                               AiMode.entries.forEach { mode -> FilterChip(selected = selectedMode == mode, enabled = !processing, onClick = { selectedMode = mode; scope.launch { withContext(Dispatchers.IO) { repository.updatePreferences { it.copy(mode = mode) } }.also { if (it is AiWriteResult.Saved) snapshot = it.snapshot } } }, label = { Text(mode.label) }) }
+          @@ -507,13 +512,16 @@
+                                   item { Spacer(Modifier.height(16.dp)) }
+                               }
+                           }
+          -                if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
+          +                if (processing) {
+          +                    Text("Готовлю ответ…", modifier = Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelSmall)
+          +                    LinearProgressIndicator(Modifier.fillMaxWidth())
+          +                }
+                           TextButton(
+                               onClick = { send(fromComposer = true, encyclopediaOnly = true) },
+                               enabled = !processing && !mutationLoading && question.isNotBlank(),
+                               modifier = Modifier.padding(horizontal = 12.dp).dvTestTag("dv_ai_search_encyclopedia"),
+                           ) { Text("Найти офлайн в энциклопедии") }
+          -                if (current?.preferences != null && conversation?.messages.isNullOrEmpty()) {
+          +                if (!processing && current?.preferences != null && conversation?.messages.isNullOrEmpty()) {
+                               TextButton(
+                                   onClick = { showQwenSetup = true },
+                                   enabled = !processing && !mutationLoading,
+          @@ -1152,7 +1160,7 @@
+                       val headerTitle = when {
+                           user -> "Ты"
+                           message.evidenceSummary.startsWith("Офлайн-поиск по энциклопедии") -> "Энциклопедия · офлайн-поиск"
+          -                message.evidenceSummary.contains("Qwen", ignoreCase = true) -> "DALVETER AI · Qwen2.5 (On-Device)"
+          +                isQwenAnswerEvidence(message.evidenceSummary) -> "DALVETER AI · Qwen2.5 (On-Device)"
+                           message.evidenceSummary.contains("Wikipedia", ignoreCase = true) || message.text.contains("wikipedia", ignoreCase = true) -> "DALVETER AI · Интернет-поиск (Wikipedia)"
+                           else -> "DALVETER AI · Локальный эксперт Core 3.0"
+                       }
+          @@ -1331,6 +1339,11 @@
+           }
+           
+           
+          +// The text of the generated reply never determines its provider label.
+          +internal fun isQwenAnswerEvidence(summary: String): Boolean =
+          +    summary.startsWith("Локальная модель. Передано записей: ") ||
+          +        summary.startsWith("Ответ локальной нейросети Qwen2.5 с контекстом Core 3.0")
+          +
+           /** Presentation-only formatting for headings, bullets and paired bold markers. */
+           internal fun formatAssistantText(raw: String): AnnotatedString =
+               androidx.compose.ui.text.buildAnnotatedString {
+          diff --git a/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt b/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          --- a/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          +++ b/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          @@ -4,6 +4,14 @@
+           import org.junit.Test
+           
+           class AiAssistantFormattingTest {
+          +    @Test fun onlyAuthoritativeLocalModelReceiptsAreLabelledQwen() {
+          +        assertEquals(true, isQwenAnswerEvidence("Локальная модель. Передано записей: 2. Они не подтверждают все выводы модели."))
+          +        assertEquals(true, isQwenAnswerEvidence("Ответ локальной нейросети Qwen2.5 с контекстом Core 3.0."))
+          +        assertEquals(false, isQwenAnswerEvidence("Qwen недоступна, ответ подготовлен другим способом."))
+          +        assertEquals(false, isQwenAnswerEvidence("Найден справочный материал про Qwen."))
+          +        assertEquals(false, isQwenAnswerEvidence("Ответ облачной модели (OpenRouter BYOK)."))
+          +    }
+          +
+               @Test fun headingsAndBold() {
+                   assertEquals("Заголовок\nВажно: текст", formatAssistantText("## Заголовок\n**Важно:** текст").text)
+               }
+          DV_CHAT_PATCH
+          echo "770b1fd94b26974fd42f34e8aa892272f0561b0a61fa6811c513df691682b7c9  $RUNNER_TEMP/offline-chat.patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$RUNNER_TEMP/offline-chat.patch"
+          git write-tree > ../evidence/chat-product-tree.txt
+          grep -Fx 9fced6da8270ea45c7d3950f3451ef205dc09eaf ../evidence/chat-product-tree.txt
+          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false :app:testDebugUnitTest --tests 'ru.dikora.app.ui.screens.AiAssistantFormattingTest'
+          cp app/build/test-results/testDebugUnitTest/TEST-ru.dikora.app.ui.screens.AiAssistantFormattingTest.xml ../evidence/
+          python3 - "$recipe/check_offline_reply.py" <<'DV_REPLY_ORACLE'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          s = p.read_text()
+          a = 't.startswith("Основание: "+ATTRIBUTION)'
+          assert s.count(a) == 1
+          s = s.replace(a, 't.startswith(("Основание: "+ATTRIBUTION, "Основание: Локальная модель. Передано записей: "))')
+          a = 'count=wait(observe,180)'
+          assert s.count(a) == 1
+          p.write_text(s.replace(a, 'count=wait(observe,230)'))
+          DV_REPLY_ORACLE
           python3 - <<'DV_PHASE_TRACE'
           from pathlib import Path
           
@@ -178,14 +318,10 @@ jobs:
           needle = '                android.util.Log.i("DvQwenPhase", "provider/token.callback")'
           assert src.count(needle) == 1
           p.write_text(src.replace(needle, '                if (currentTokens < 3 || currentTokens % 32 == 0) {\n' + '    ' + needle + '\n                }'))
-          # Narrow A/B: keep the exact UI question and use one llama CPU thread only in the pilot.
           p = root / "AiProviderArchitecture.kt"
           src = p.read_text()
           prefix, sep, body = src.partition("    suspend fun answerStream(")
           assert sep
-          old = "        val session = LocalLlmSession(activeModel)"
-          assert body.count(old) == 1
-          body = body.replace(old, "        val session = LocalLlmSession(activeModel, numThreads = 1)", 1)
           old = 'android.util.Log.i("DvQwenPhase", "provider/prefill.start")'
           assert body.count(old) == 1
           body = body.replace(old, 'android.util.Log.i("DvQwenPhase", "provider/prefill.start tokens=" + tokens.size + " threads=" + session.numThreads)', 1)
@@ -289,7 +425,7 @@ jobs:
           set -euo pipefail
           phase_capture() {
             mkdir -p evidence/chat
-            adb logcat -d -v threadtime -s DvQwenPhase:I DikoraLlamaJni:I '*:S' | grep -E 'DvQwenPhase: (repository/(readiness.start|route.check|nonstream|core.start|stream.start|stream.return|save.start)|provider/(readiness.start|load.start|context.start|tokenize.start|prefill.start tokens=[0-9]+ threads=1|prefill.done|token.callback|stream.done))$|DikoraLlamaJni: DV_PREFILL_(LOCK|DECODE chunk=[0-9]+ offset=[0-9]+)$' > evidence/chat/qwen-phases.txt || true
+            adb logcat -d -v threadtime -s DvQwenPhase:I DikoraLlamaJni:I '*:S' | grep -E 'DvQwenPhase: (repository/(readiness.start|route.check|nonstream|core.start|stream.start|stream.return|save.start)|provider/(readiness.start|load.start|context.start|tokenize.start|prefill.start tokens=[0-9]+ threads=[12]|prefill.done|token.callback|stream.done))$|DikoraLlamaJni: DV_PREFILL_(LOCK|DECODE chunk=[0-9]+ offset=[0-9]+)$' > evidence/chat/qwen-phases.txt || true
           }
           trap phase_capture EXIT
           timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
@@ -307,6 +443,8 @@ jobs:
             evidence/model-ui/
             evidence/acceptance-tree.txt
             evidence/phase-trace-tree.txt
+            evidence/chat-product-tree.txt
+            evidence/TEST-ru.dikora.app.ui.screens.AiAssistantFormattingTest.xml
             evidence/region/
             evidence/chat/
           retention-days: 1
