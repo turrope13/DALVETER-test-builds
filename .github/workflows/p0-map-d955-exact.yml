@@ -1,7 +1,7 @@
-name: P0 d955 isolated map JVM evidence
+name: P0 isolated weather clock JVM evidence
 on:
   push:
-    branches: [p0-map-d955-exact-20261220-7bf1]
+    branches: [p0-weather-clock-exact-20261220-7bf1]
 permissions: {}
 jobs:
   map:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=4285310500b5206a4ef6425d97d86a95969203bf
-          tree=0a05d8ea55344167d175f7d6cd0aa8cf0ec31b27
+          sha=bfb84df3167ecd9c4dd3714121621bf7dcd959f6
+          tree=9dc2072320b8c7f6fec9d15fdeb4b6c137be099c
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=4285310500b5206a4ef6425d97d86a95969203bf
+          sha=bfb84df3167ecd9c4dd3714121621bf7dcd959f6
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherForecastClockRollbackUiTest --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '4285310500b5206a4ef6425d97d86a95969203bf:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'bfb84df3167ecd9c4dd3714121621bf7dcd959f6:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +285,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherForecastClockRollbackUiTest --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,14 +314,14 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute immutable map controls and target companion, offline
+      - name: Execute fixed weather clock suite, offline
         id: test
         shell: bash
         run: |
           set -euo pipefail
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherForecastClockRollbackUiTest --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -360,182 +360,6 @@ jobs:
                 echo "repository_config_confirmed_stage=$stage central_mirror=true android_google_maven=true"
               fi
             done
-          fi
-          export BOTH_RECEIPT_RC=2
-          if [[ -n "${P0:-}" && "$POST_INTEGRITY" == YES && -f "$P0/integrity-before-ok" &&
-                -f "$P0/integrity-pre-offline-ok" && -f "$P0/started" && -f "$P0/exit" ]]; then
-            cat >"$P0/map_receipt_public.py" <<'DALVETER_FOUR_RECEIPT_PY'
-          #!/usr/bin/env python3
-          """Emit a bounded, public-safe receipt for fresh DALVETER map test XML.
-          
-          Run after the isolated Gradle task. Capture the start time before Gradle and
-          keep the old reports outside junit-dir. This is not a full-suite or device gate.
-          """
-          import argparse
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-          import stat
-          import xml.etree.ElementTree as ET
-          
-          BASELINE = ("ru.dikora.app.ui.StarterBasemapOverviewUiTest", (
-              "firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn",
-              "firstOpenInNativeGraphicsAtSameViewport",
-          ))
-          PROBE = ("ru.dikora.app.ui.StarterMapTargetPointerProbeTest", (
-              "defaultTargetProbe", "nativeTargetProbe",
-          ))
-          CLASSES = {"baseline": (BASELINE,), "probe": (PROBE,), "both": (BASELINE, PROBE)}
-          OUTCOMES = {"failure": "FAIL", "error": "ERROR", "skipped": "SKIP"}
-          MAX_XML = 4_000_000
-          
-          
-          def inspect(root, start, suite_name, methods):
-              evidence = {"suite": suite_name, "state": "UNREADABLE", "cases": {}}
-              p = root / f"TEST-{suite_name}.xml"
-              try:
-                  # Nonblocking open prevents named pipes from stalling the collector.
-                  fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                  with os.fdopen(fd, "rb") as stream:
-                      before = os.fstat(stream.fileno())
-                      if not stat.S_ISREG(before.st_mode):
-                          return evidence
-                      if before.st_mtime_ns < start:
-                          evidence["state"] = "STALE"
-                          return evidence
-                      if not 0 < before.st_size <= MAX_XML:
-                          evidence["state"] = "INVALID_SIZE"
-                          return evidence
-                      data = stream.read(MAX_XML + 1)
-                      after = os.fstat(stream.fileno())
-                      if (len(data) != before.st_size
-                              or before.st_mtime_ns != after.st_mtime_ns
-                              or before.st_ctime_ns != after.st_ctime_ns):
-                          evidence["state"] = "CHANGED_DURING_READ"
-                          return evidence
-              except FileNotFoundError:
-                  evidence["state"] = "MISSING"
-                  return evidence
-              except OSError:
-                  return evidence
-          
-              try:
-                  decoded = data.decode("utf-8-sig")
-                  if "\x00" in decoded or "<!DOCTYPE" in decoded or "<!ENTITY" in decoded:
-                      raise ValueError
-                  suite = ET.fromstring(decoded)
-              except (UnicodeError, ValueError, ET.ParseError):
-                  evidence["state"] = "INVALID_XML"
-                  return evidence
-          
-              evidence["sha256"] = hashlib.sha256(data).hexdigest()
-              evidence["state"] = "CASE_SET_MISMATCH"
-              if suite.tag != "testsuite" or suite.get("name") != suite_name:
-                  return evidence
-              aliases = {name + suffix: name for name in methods for suffix in ("", "()", "[34]", "()[34]")}
-              cases = {}
-              for case in suite.findall(".//testcase"):
-                  name = aliases.get(case.get("name"))
-                  if case.get("classname") != suite_name or name is None or name in cases:
-                      return evidence
-                  tags = [OUTCOMES[x.tag] for x in case if x.tag in OUTCOMES]
-                  if len(tags) > 1:
-                      return evidence
-                  cases[name] = tags[0] if tags else "PASS"
-              if set(cases) != set(methods):
-                  return evidence
-              evidence["state"] = "EXACT"
-              evidence["cases"] = cases
-              return evidence
-          
-          
-          def receipt(root, start, target, exit_code):
-              if start <= 0 or exit_code < 0:
-                  raise ValueError("invalid invocation metadata")
-              items = [inspect(Path(root), start, name, methods) for name, methods in CLASSES[target]]
-              totals = {"PASS": 0, "FAIL": 0, "ERROR": 0, "SKIP": 0}
-              for report in items:
-                  for state in report["cases"].values():
-                      totals[state] += 1
-              if totals["FAIL"] or totals["ERROR"]:
-                  status = "FAIL"
-              elif exit_code or any(x["state"] != "EXACT" for x in items):
-                  status = "BLOCKED"
-              elif totals["SKIP"]:
-                  status = "INCOMPLETE"
-              else:
-                  status = "PASS"
-              return {"scope": target, "status": status, "gradle_exit": exit_code, "reports": items,
-                      "executed": totals["PASS"] + totals["FAIL"] + totals["ERROR"], "totals": totals}
-          
-          
-          def main():
-              parser = argparse.ArgumentParser(description=__doc__)
-              parser.add_argument("--junit-dir", type=Path, required=True)
-              parser.add_argument("--started-ns", type=int, required=True)
-              parser.add_argument("--scope", choices=tuple(CLASSES), required=True)
-              parser.add_argument("--gradle-exit", type=int, required=True)
-              args = parser.parse_args()
-              if args.started_ns <= 0 or args.gradle_exit < 0:
-                  parser.error("invalid invocation metadata")
-              result = receipt(args.junit_dir, args.started_ns, args.scope, args.gradle_exit)
-              print(json.dumps(result, sort_keys=True))
-              return {"PASS": 0, "FAIL": 1, "BLOCKED": 2, "INCOMPLETE": 3}[result["status"]]
-          
-          
-          if __name__ == "__main__":
-              raise SystemExit(main())
-          DALVETER_FOUR_RECEIPT_PY
-            started_ns=$(python3 -I -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$P0/started")
-            gradle_rc=$(cat "$P0/exit")
-            if [[ "$gradle_rc" =~ ^[0-9]{1,3}$ ]]; then
-              probe_collect_rc=0
-              python3 -I "$P0/map_receipt_public.py" --junit-dir "$P0/src/app/build/test-results/testDebugUnitTest" \
-                --started-ns "$started_ns" --scope both --gradle-exit "$gradle_rc" || probe_collect_rc=$?
-              export BOTH_RECEIPT_RC="$probe_collect_rc"
-              python3 -I - "$P0/map_receipt_public.py" "$P0/src/app/build/test-results/testDebugUnitTest" "$started_ns" <<'DALVETER_POINTER_PY'
-          import os,pathlib,re,runpy,stat,sys,xml.etree.ElementTree as ET
-          module=runpy.run_path(sys.argv[1])
-          base=pathlib.Path(sys.argv[2])
-          name,methods=module["PROBE"]
-          # Analyze only a fresh exact-case report. No original text or layout is published.
-          info=module["inspect"](base,int(sys.argv[3]),name,methods)
-          if info["state"]!="EXACT":
-              print("pointer_evidence=WITHHELD_NONEXACT")
-          else:
-              p=base/f"TEST-{name}.xml"
-              try:
-                  fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-                  with os.fdopen(fd,"rb") as stream:
-                      if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode): raise ValueError
-                      data=stream.read(module["MAX_XML"]+1)
-              except (OSError,ValueError):
-                  data=b""
-              if len(data)>module["MAX_XML"] or module["hashlib"].sha256(data).hexdigest()!=info["sha256"]:
-                  print("pointer_evidence=WITHHELD_CHANGED")
-              else:
-                  suite=ET.fromstring(data.decode("utf-8-sig"))
-                  output=suite.findtext("system-out","")
-                  numbers=("iDown","iUp","iInsideDown","iInsideUp","iUntranslated","fDown","fUp",
-                           "fInsideDown","fInsideUp","fUntranslated") + tuple(
-                               prefix+suffix for prefix in ("rm","rf","ti","tm","tf")
-                               for suffix in ("Down","Up","ConsumedDown","ConsumedUp","ConsumedMove")
-                           ) + ("clicks","opened","catalogClicks","layerClicks")
-                  flags=("searchKey","query","catalog","layers")
-                  for mode in ("default","native"):
-                      for phase in ("touch-opened","touch-timeout","semantic-control"):
-                          head="MAP-TARGET mode="+mode+" phase="+phase
-                          pattern="^"+re.escape(head)+"".join(" "+k+"=([0-9]{1,4})" for k in numbers)+"".join(
-                              " "+k+"=(true|false)" for k in flags)+r"\r?$"
-                          hits=re.findall(pattern,output,re.M)
-                          prefix="target mode="+mode+" phase="+phase
-                          if len(hits)!=1:
-                              print(prefix+" evidence=NOT_UNIQUE_OR_ABSENT")
-                              continue
-                          print(prefix+" "+" ".join(k+"="+v for k,v in zip(numbers+flags,hits[0])))
-          DALVETER_POINTER_PY
-            fi
           fi
           dep_log=''
           if [[ -n "${P0:-}" && "$GRAPH" == failure ]]; then dep_log="$P0/graph.log"; fi
@@ -731,126 +555,133 @@ jobs:
           else
             echo 'dependency_diagnostic=NO_FAILED_GRADLE_LOG'
           fi
-          python3 - <<'PY'
-          import hashlib,os,re,sys,pathlib as P,xml.etree.ElementTree as ET
+          python3 -I - <<'DALVETER_WEATHER_RECEIPT_PY'
+          import hashlib, json, os, pathlib, re, stat, sys, xml.etree.ElementTree as ET
           from collections import Counter
-          w=P.Path(os.environ.get("P0") or "/tmp/p0-missing")
-          cls="ru.dikora.app.ui.StarterBasemapOverviewUiTest"
-          expected={"firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn":"default","firstOpenInNativeGraphicsAtSameViewport":"native"}
-          report=ET.Element("safe-extract",kind="derived-not-raw-junit")
-          phases=("before-touch","after-touch-success","after-touch-timeout","after-diagnostic-semantics-action")
-          marker=re.compile(r"^MAP-FIXTURE (default|native) ("+"|".join(phases)+r") toolbar=",re.M)
-          next_marker=re.compile(r"^MAP-FIXTURE ",re.M)
-          scalars=re.compile(r" keyToIndex=\[((?:-?[0-9]{1,6}(?:, -?[0-9]{1,6}){0,31})?)\] tags=([0-9]{1,4})/([0-9]{1,4}) editable=([0-9]{1,4})\r?$",re.M)
-          failure_class={"androidx.compose.ui.test.ComposeTimeoutException":"COMPOSE_TIMEOUT","java.lang.AssertionError":"ASSERTION","junit.framework.AssertionFailedError":"ASSERTION","java.lang.IllegalStateException":"ILLEGAL_STATE"}
-          failure_frame={61:"SETUP",64:"SETUP",69:"INITIAL_CONTENT",70:"INITIAL_CONTENT",71:"INITIAL_CONTENT",91:"TOOLBAR_TOUCH",93:"OPEN_PANEL_WAIT",114:"INPUT",115:"RESULT_WAIT",118:"RESULT_TAP",119:"RESULT_ASSERT",120:"CONSENT_ASSERT",121:"CONSENT_ASSERT",122:"ONLINE_MAP_TAP",123:"ONLINE_MAP_WAIT",124:"ONLINE_MAP_ASSERT",125:"STARTER_MAP_ABSENCE"}
-          frame_re=re.compile(r"^\s*at (?:app//)?ru\.dikora\.app\.ui\.StarterBasemapOverviewUiTest\.exercise\(StarterBasemapOverviewUiTest\.kt:([0-9]{1,4})\)\s*$",re.M)
-          def safe_map_receipt(output,cases,case_structure_ok):
-              if not case_structure_ok:
-                  print("map_fixture_details=WITHHELD_CASE_SET_MISMATCH")
-                  return
-              seen={}
-              for m in marker.finditer(output):
-                  key=(m[1],m[2])
-                  if key in seen:
-                      seen[key]="DUPLICATE"
-                      continue
-                  end=next_marker.search(output,m.end(),min(len(output),m.end()+16384))
-                  segment=output[m.end():end.start() if end else min(len(output),m.end()+16384)]
-                  matches=scalars.findall(segment)
-                  if len(matches)!=1:
-                      seen[key]="OBSERVED_UNPARSEABLE"
-                  else:
-                      raw_idx,merged,unmerged,editable=matches[0]
-                      idx=tuple(map(int,raw_idx.split(", "))) if raw_idx else ()
-                      seen[key]=(sum(v<0 for v in idx),sum(v>=0 for v in idx),int(merged),int(unmerged),int(editable))
-              for mode in expected.values():
-                  for phase in phases:
-                      details=seen.get((mode,phase),"NOT_OBSERVED")
-                      if isinstance(details,tuple):
-                          print(f"map_phase mode={mode} phase={phase} key_negative={details[0]} key_nonnegative={details[1]} tags_merged={details[2]} tags_unmerged={details[3]} editable={details[4]}")
-                      else:
-                          print(f"map_phase mode={mode} phase={phase} observation={details}")
-              for case in cases:
-                  name=re.sub(r"(?:\[34\]|\(\))$","",case.get("name",""))
-                  if case.get("classname")!=cls or name not in expected:
-                      continue
-                  err=case.find("failure")
-                  if err is None: err=case.find("error")
-                  if err is None: continue
-                  kind=failure_class.get(err.get("type",""),"OTHER")
-                  trace_lines=[]
-                  for line in (err.text or "")[:16384].splitlines()[:128]:
-                      if line.lstrip().startswith(("Suppressed:","Caused by:")):
-                          break
-                      trace_lines.append(line)
-                  frame=frame_re.search("\n".join(trace_lines))
-                  area=failure_frame.get(int(frame[1]),"OTHER_OWN_FRAME") if frame else "NO_OWN_FRAME"
-                  print(f"map_failure mode={expected[name]} class={kind} first_own_frame={area}")
-          states={k:"NOT_RUN_NO_FRESH_CASE" for k in expected}
-          log=""
-          for name in ("test","warm","graph"):
-              if (w/(name+".log")).is_file():
-                  log=(w/(name+".log")).read_text(errors="replace")[-524288:]
-                  break
-          # V5_DIAGNOSTIC_EXTENSION: only audited static labels may be emitted; never raw log text.
-          signatures=[("agp_plugin_missing",r"Plugin \[id: 'com\.android\.application'|com\.android\.application\.gradle\.plugin:8\.7\.3"),("missing_generated_R_jar",r"FileNotFoundException:[^\n]*R\.jar"),("offline_dependency_missing",r"No cached version|available for offline mode"),("kotlin_compile",r"Compilation error|CompilationErrorException"),("network_resolution",r"Could not (GET|HEAD|get resource)|UnknownHostException|Read timed out"),("robolectric_sdk_missing",r"Unable to locate|Failed to fetch maven artifact"),("out_of_memory",r"OutOfMemoryError|Java heap space"),("packaging_graph_rejected",r"contains packaging tasks")]
-          stages={"PREP":"source_and_runner","INPUTS":"verified_gradle_distribution","NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks","WARM":"dependency_warm","PRE_OFFLINE":"integrity_pre_offline","TEST_STAGE":"test_stage"}
-          for env,label in stages.items(): print(label+"="+(os.environ.get(env) or "not_run"))
-          baseline=(w/"integrity-before-ok").is_file()
-          after_warm=(w/"integrity-pre-offline-ok").is_file()
-          after=os.environ["POST_INTEGRITY"]=="YES"
-          print("integrity_before="+str(baseline),"integrity_after_warm="+str(after_warm),"integrity_after="+str(after))
-          rc=(w/"exit").read_text().strip() if (w/"exit").is_file() else "NOT_STARTED"
-          if not re.fullmatch(r"[0-9]{1,3}|NOT_STARTED",rc): rc="INVALID"
-          print("gradle_exit="+rc)
-          good=False
-          viewports={mode:False for mode in expected.values()}
-          path=w/"src/app/build/test-results/testDebugUnitTest"/("TEST-"+cls+".xml")
-          if baseline and after_warm and after and (w/"started").is_file() and path.is_file() and path.resolve()==path and path.stat().st_size<=4_000_000 and path.stat().st_mtime_ns>=(w/"started").stat().st_mtime_ns:
-              data=path.read_bytes()
-              print("original_junit_sha256="+hashlib.sha256(data).hexdigest())
+          
+          SUITE = "ru.dikora.app.ui.WeatherForecastClockRollbackUiTest"
+          CASES = (
+              "rollingClockBackHidesAlreadyReadForecastUntilTimeIsCorrected",
+              "mountedForecastReturnsAtExactReceiptTime",
+              "elapsedValidityDoesNotHideConfirmedHistoricalValues",
+          )
+          STAGES = {
+              "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
+              "NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks",
+              "WARM":"dependency_warm","PRE_OFFLINE":"integrity_pre_offline","TEST_STAGE":"test_stage",
+          }
+          LIMIT = 4 * 1024 * 1024
+          
+          def inspect(directory, started):
+              filename = "TEST-" + SUITE + ".xml"
+              if any(p.is_symlink() for p in (directory, *directory.parents)):
+                  return "UNSAFE_PATH", {}, None
+              if not directory.is_dir():
+                  return "MISSING", {}, None
+              if not all(p.name == filename or (p.name == "binary" and p.is_dir() and not p.is_symlink())
+                         for p in directory.iterdir()):
+                  return "UNEXPECTED_REPORT", {}, None
+              report = directory / filename
               try:
-                  if b"<!DOCTYPE" in data or b"<!ENTITY" in data: raise ValueError()
-                  suite=ET.fromstring(data)
-                  counts=Counter()
-                  cases=suite.findall("testcase")
-                  output=suite.findtext("system-out","")
-                  for c in cases:
-                      n=re.sub(r"(?:\[34\]|\(\))$","",c.get("name",""))
-                      if c.get("classname")!=cls or n not in expected: continue
-                      counts[n]+=1
-                      states[n]=("SKIP" if c.find("skipped") is not None else "ERROR" if c.find("error") is not None else "FAIL" if c.find("failure") is not None else "PASS")
-                      if counts[n]>1: states[n]="DUPLICATE"
-                  case_structure_ok=suite.tag=="testsuite" and suite.get("name")==cls and len(cases)==2 and counts==Counter(expected.keys())
-                  good=case_structure_ok and all(s=="PASS" for s in states.values())
-                  safe_map_receipt(output,cases,case_structure_ok)
-                  for mode in expected.values():
-                      prefix="MAP-FIXTURE "+mode
-                      actual=re.findall(r"^"+re.escape(prefix)+r" viewport=([^\r\n]*)\r?$", output, re.M)
-                      viewports[mode]=actual==["480x1050dp"]
-                      print("viewport_exact_"+mode+"="+str(viewports[mode]))
-                      print("before_touch_"+mode+"="+str(any(line.startswith(prefix+" before-touch ") for line in output.splitlines())))
-                      print("after_touch_"+mode+"="+str(any(line.startswith((prefix+" after-touch-success ",prefix+" after-touch-timeout ")) for line in output.splitlines())))
-
-              except (ValueError,ET.ParseError): print("evidence=INVALID_XML")
-          elif (w/"started").is_file() and not (baseline and after_warm and after):
-              states={k:"UNVERIFIED_INTEGRITY_REJECTED" for k in expected}
-              print("evidence=WITHHELD_INTEGRITY_REJECTED")
-          else: print("evidence=NO_FRESH_TARGET_XML")
-          for n,s in states.items(): ET.SubElement(report,"testcase",classname=cls,name=n,status=s)
-          print(ET.tostring(report,encoding="unicode"))
-          four_scope_ok=os.environ.get("BOTH_RECEIPT_RC")=="0"
-          print("four_scope_pass="+str(four_scope_ok))
-          if not (rc=="0" and good and four_scope_ok and all(viewports.values()) and baseline and after_warm and after):
-              failed_stage=next((label for env,label in stages.items() if os.environ.get(env)=="failure"),None)
-              reason=next((key for key,pattern in signatures if re.search(pattern,log,re.I)),None)
-              if reason is None:
-                  if failed_stage is not None: reason=failed_stage+"_failure"
-                  elif rc=="0" and good and not all(viewports.values()): reason="viewport_missing_or_mismatch"
-                  elif not (baseline and after_warm and after): reason="integrity_unavailable_or_rejected"
-                  elif not good: reason="exact_case_evidence_rejected"
-                  else: reason="unclassified_see_stage"
-              print("safe_blocker="+reason)
-              sys.exit(1)
-          PY
+                  fd = os.open(report, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                  with os.fdopen(fd, "rb") as stream:
+                      meta = os.fstat(stream.fileno())
+                      if not stat.S_ISREG(meta.st_mode) or meta.st_size < 1 or meta.st_size > LIMIT:
+                          return "UNSAFE_FILE", {}, None
+                      if meta.st_mtime_ns < started:
+                          return "STALE", {}, None
+                      data = stream.read(LIMIT + 1)
+                      final = os.fstat(stream.fileno())
+                      if len(data) != meta.st_size or final.st_size != meta.st_size or final.st_mtime_ns != meta.st_mtime_ns or final.st_ctime_ns != meta.st_ctime_ns:
+                          return "CHANGED_DURING_READ", {}, None
+              except FileNotFoundError:
+                  return "MISSING", {}, None
+              except OSError:
+                  return "UNSAFE_FILE", {}, None
+              try:
+                  decoded = data.decode("utf-8-sig")
+                  if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", decoded, re.I):
+                      return "UNSAFE_XML", {}, None
+                  root = ET.fromstring(decoded)
+              except (UnicodeError, ET.ParseError):
+                  return "INVALID_XML", {}, None
+              if root.tag != "testsuite" or root.get("name") != SUITE:
+                  return "CASE_SET_MISMATCH", {}, None
+              if any(el.tag not in ("properties", "testcase", "system-out", "system-err") for el in root):
+                  return "INVALID_XML", {}, None
+              states = {}
+              markers = {"failure":"FAIL","error":"ERROR","skipped":"SKIP"}
+              for el in root.findall("testcase"):
+                  name = el.get("name", "")
+                  for suffix in ("()[34]","[34]","()"):
+                      if name.endswith(suffix):
+                          name = name[:-len(suffix)]
+                          break
+                  if el.get("classname") != SUITE or name not in CASES or name in states:
+                      return "CASE_SET_MISMATCH", {}, None
+                  if any(c.tag not in ("failure","error","skipped","system-out","system-err") for c in el):
+                      return "INVALID_XML", {}, None
+                  sub = [c for c in el if c.tag in markers]
+                  if len(sub) > 1 or any(len(c) for c in sub):
+                      return "INVALID_XML", {}, None
+                  states[name] = markers[sub[0].tag] if sub else "PASS"
+              if set(states) != set(CASES):
+                  return "CASE_SET_MISMATCH", {}, None
+              totals = Counter(states.values())
+              aggregates = {"tests":len(CASES),"failures":totals["FAIL"],"errors":totals["ERROR"],"skipped":totals["SKIP"]}
+              if any(root.get(k) != str(v) for k,v in aggregates.items()):
+                  return "COUNT_MISMATCH", {}, None
+              return "EXACT", states, hashlib.sha256(data).hexdigest()
+          
+          def verdict(state, states, rc):
+              if state != "EXACT":
+                  return "BLOCKED", 2
+              if "FAIL" in states.values() or "ERROR" in states.values():
+                  return "FAIL", 1
+              if rc != 0:
+                  return "BLOCKED", 2
+              if "SKIP" in states.values():
+                  return "INCOMPLETE", 3
+              return "PASS", 0
+          
+          def main():
+              for key, label in STAGES.items():
+                  raw = os.environ.get(key)
+                  print(f"{label}={raw if raw in ('success','failure','cancelled','skipped') and not (key=='TEST_STAGE' and raw=='skipped') else 'not_run'}")
+              p = pathlib.Path(os.environ.get("P0") or "/tmp/weather-jvm-missing")
+              state, states, digest = "NOT_STARTED", {}, None
+              rc = None
+              if p.joinpath("started").is_file() and p.joinpath("exit").is_file():
+                  value = p.joinpath("exit").read_text().strip()
+                  if re.fullmatch(r"[0-9]{1,3}",value):
+                      rc = int(value)
+                      if (os.environ.get("POST_INTEGRITY") == "YES" and
+                          p.joinpath("integrity-before-ok").is_file() and
+                          p.joinpath("integrity-pre-offline-ok").is_file()):
+                          if os.environ.get("TEST_STAGE") == ("success" if rc == 0 else "failure"):
+                              state, states, digest = inspect(p / "src/app/build/test-results/testDebugUnitTest", p.joinpath("started").stat().st_mtime_ns)
+                          else:
+                              state = "STAGE_EXIT_MISMATCH"
+                      else:
+                          state = "INTEGRITY_REJECTED"
+                  else:
+                      state = "INVALID_EXIT"
+              status, code = verdict(state, states, rc)
+              totals = Counter(states.values())
+              receipt = {"scope":"weather_clock","suite":SUITE,"status":status,"state":state,
+                  "gradle_exit":rc if rc is not None else "NOT_STARTED", "cases":states,
+                  "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
+                  "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
+              if digest is not None:
+                  receipt["sha256"] = digest
+              print(json.dumps(receipt, sort_keys=True))
+              if code != 0:
+                  stage = next((name for key,name in STAGES.items() if os.environ.get(key) == "failure"), None)
+                  print("safe_blocker=" + (stage if state=="NOT_STARTED" and stage else
+                        state.lower() if state != "EXACT" else "known_test_failure" if code==1 else
+                        "known_test_skip" if code==3 else "gradle_nonzero"))
+              return code
+          
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          DALVETER_WEATHER_RECEIPT_PY
