@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=ed784c6ff2164fb2b71a389e2204cfd53e230801
-          tree=4a2e583671a9b3407c4368a3b648363f27bba661
+          sha=4285310500b5206a4ef6425d97d86a95969203bf
+          tree=0a05d8ea55344167d175f7d6cd0aa8cf0ec31b27
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=ed784c6ff2164fb2b71a389e2204cfd53e230801
+          sha=4285310500b5206a4ef6425d97d86a95969203bf
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapRootPointerProbeTest --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'ed784c6ff2164fb2b71a389e2204cfd53e230801:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '4285310500b5206a4ef6425d97d86a95969203bf:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +285,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapRootPointerProbeTest --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,14 +314,14 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute only the immutable map class, offline with loopback only
+      - name: Execute immutable map controls and target companion, offline
         id: test
         shell: bash
         run: |
           set -euo pipefail
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapRootPointerProbeTest --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --tests ru.dikora.app.ui.StarterMapTargetPointerProbeTest --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -383,8 +383,8 @@ jobs:
               "firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn",
               "firstOpenInNativeGraphicsAtSameViewport",
           ))
-          PROBE = ("ru.dikora.app.ui.StarterMapRootPointerProbeTest", (
-              "defaultRootProbe", "nativeRootProbe",
+          PROBE = ("ru.dikora.app.ui.StarterMapTargetPointerProbeTest", (
+              "defaultTargetProbe", "nativeTargetProbe",
           ))
           CLASSES = {"baseline": (BASELINE,), "probe": (PROBE,), "both": (BASELINE, PROBE)}
           OUTCOMES = {"failure": "FAIL", "error": "ERROR", "skipped": "SKIP"}
@@ -518,17 +518,22 @@ jobs:
                   suite=ET.fromstring(data.decode("utf-8-sig"))
                   output=suite.findtext("system-out","")
                   numbers=("iDown","iUp","iInsideDown","iInsideUp","iUntranslated","fDown","fUp",
-                           "fInsideDown","fInsideUp","fUntranslated","lists")
+                           "fInsideDown","fInsideUp","fUntranslated") + tuple(
+                               prefix+suffix for prefix in ("rm","rf","ti","tm","tf")
+                               for suffix in ("Down","Up","ConsumedDown","ConsumedUp","ConsumedMove")
+                           ) + ("clicks","opened","catalogClicks","layerClicks")
                   flags=("searchKey","query","catalog","layers")
                   for mode in ("default","native"):
-                      head="MAP-POINTER mode="+mode
-                      pattern="^"+re.escape(head)+"".join(" "+k+"=([0-9]{1,4})" for k in numbers)+"".join(
-                          " "+k+"=(true|false)" for k in flags)+r"\r?$"
-                      hits=re.findall(pattern,output,re.M)
-                      if len(hits)!=1:
-                          print("pointer mode="+mode+" evidence=NOT_UNIQUE_OR_ABSENT")
-                          continue
-                      print("pointer mode="+mode+" "+" ".join(k+"="+v for k,v in zip(numbers+flags,hits[0])))
+                      for phase in ("touch-opened","touch-timeout","semantic-control"):
+                          head="MAP-TARGET mode="+mode+" phase="+phase
+                          pattern="^"+re.escape(head)+"".join(" "+k+"=([0-9]{1,4})" for k in numbers)+"".join(
+                              " "+k+"=(true|false)" for k in flags)+r"\r?$"
+                          hits=re.findall(pattern,output,re.M)
+                          prefix="target mode="+mode+" phase="+phase
+                          if len(hits)!=1:
+                              print(prefix+" evidence=NOT_UNIQUE_OR_ABSENT")
+                              continue
+                          print(prefix+" "+" ".join(k+"="+v for k,v in zip(numbers+flags,hits[0])))
           DALVETER_POINTER_PY
             fi
           fi
