@@ -84,7 +84,7 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
           "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
           echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
-      - name: Verify Gradle distribution and the two SDK archives from official origins
+      - name: Verify the official Gradle 8.9 archive
         id: inputs
         shell: bash
         run: |
@@ -106,16 +106,6 @@ jobs:
           PY
           echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
           unzip -q gradle.zip
-          mkdir sdks
-          for version in 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
-            file="android-all-instrumented-$version.jar"
-            pin=$(jq -er --arg n "$file" '.[$n]' src/scripts/diagnostic/robolectric-lock.json)
-            [[ "$pin" =~ ^[0-9a-f]{128}$ ]]
-            url="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$version/$file"
-            status=$(curl --disable --noproxy '*' --proto '=https' -fsS --connect-timeout 15 --max-time 180 -o "sdks/$file" -w '%{http_code}' "$url")
-            test "$status" = 200
-            printf '%s  %s\n' "$pin" "sdks/$file" | sha512sum -c
-          done
       - name: Limit the dependency bootstrap to official HTTPS repositories
         id: network
         shell: bash
@@ -195,10 +185,79 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --dry-run >"$P0/graph.log" 2>&1
-          echo 'graph=READY'
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --dry-run >"$P0/graph.log" 2>&1; then
+            echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
+          else
+            rc=$?
+            if grep -Eqi "Plugin \[id: 'com[.]android[.]application'.*was not found|Could not (find|resolve) .*com[.]android[.]application[.]gradle[.]plugin:8[.]7[.]3" "$P0/graph.log"; then
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=UNRESOLVED"
+            else
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=NOT_ESTABLISHED"
+            fi
+            exit "$rc"
+          fi
+      - name: Probe and lock Robolectric SDKs from the two official Maven Central origins
+        id: robo
+        if: always() && !cancelled() && (steps.graph.outcome == 'success' || steps.graph.outcome == 'failure')
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          mkdir sdks
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'd955c7f34f3ab13eed70a466cac9f8dd064603ad:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
+          fetch_sdk() {
+            local api=$1 version=$2 file pin host part url status rc verdict
+            file="android-all-instrumented-$version.jar"
+            if ! pin=$(jq -er --arg n "$file" '.[$n]' "$P0/robo-lock.json") || [[ ! "$pin" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "robo_sdk_api=$api pin=INVALID"
+              return 1
+            fi
+            for host in repo.maven.apache.org repo1.maven.org; do
+              part=$(mktemp sdks/.pending.XXXXXXXX) || return 1
+              url="https://$host/maven2/org/robolectric/android-all-instrumented/$version/$file"
+              rc=0
+              status=$(curl --disable --noproxy '*' --proto '=https' --max-redirs 0 --retry 0 --silent --connect-timeout 12 --max-time 100 --max-filesize 400000000 --output "$part" --write-out '%{http_code}' "$url" 2>/dev/null) || rc=$?
+              [[ "$status" =~ ^[0-9]{3}$ ]] || status=000
+              verdict=NOT_CHECKED
+              if [[ "$rc" == 0 && "$status" == 200 ]]; then
+                if printf '%s  %s\n' "$pin" "$part" | sha512sum -c --status; then
+                  if chmod 644 "$part" && mv -- "$part" "sdks/$file"; then
+                    echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=VERIFIED hash=$pin"
+                    return 0
+                  fi
+                  verdict=LOCAL_PROMOTION_FAILED
+                else
+                  verdict=MISMATCH
+                fi
+              elif [[ "$status" == 3[0-9][0-9] ]]; then
+                verdict=REDIRECT_REJECTED
+              fi
+              echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=$verdict"
+              unlink -- "$part" || return 1
+            done
+            echo "robo_sdk_api=$api result=NO_VERIFIED_OFFICIAL_JAR"
+            return 1
+          }
+          required=0
+          extra=0
+          if fetch_sdk 34 14-robolectric-10818077-i7; then required=$((required+1)); fi
+          if fetch_sdk 35 15-robolectric-12650502-i7; then required=$((required+1)); fi
+          if [[ "$required" == 2 ]]; then
+            if fetch_sdk 26 8.0.0_r4-robolectric-r1-i7; then extra=$((extra+1)); fi
+            if fetch_sdk 27 8.1.0-robolectric-4611349-i7; then extra=$((extra+1)); fi
+          else
+            echo 'robo_sdk_optional=NOT_PROBED_REQUIRED_MISSING'
+          fi
+          echo "robo_sha512_verified_required=$required/2 robo_sha512_verified_optional=$extra/2"
+          if [[ "$required" != 2 ]]; then
+            echo 'robo_stage=BLOCKED_REQUIRED_JARS_NOT_VERIFIED'
+            exit 1
+          fi
+          echo 'robo_stage=REQUIRED_JARS_VERIFIED'
       - name: Populate clean dependencies and compile, without running test bodies
         id: warm
+        if: success() && steps.graph.outcome == 'success' && steps.robo.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -235,6 +294,7 @@ jobs:
           INPUTS: ${{ steps.inputs.outcome }}
           NETWORK: ${{ steps.network.outcome }}
           GRAPH: ${{ steps.graph.outcome }}
+          ROBO: ${{ steps.robo.outcome }}
           WARM: ${{ steps.warm.outcome }}
           PRE_OFFLINE: ${{ steps.preoffline.outcome }}
           TEST_STAGE: ${{ steps.test.outcome }}
@@ -261,7 +321,7 @@ jobs:
                   log=(w/(name+".log")).read_text(errors="replace")[-524288:]
                   break
           signatures=[("agp_plugin_missing",r"Plugin \[id: 'com\.android\.application'|com\.android\.application\.gradle\.plugin:8\.7\.3"),("missing_generated_R_jar",r"FileNotFoundException:[^\n]*R\.jar"),("offline_dependency_missing",r"No cached version|available for offline mode"),("kotlin_compile",r"Compilation error|CompilationErrorException"),("network_resolution",r"Could not (GET|HEAD|get resource)|UnknownHostException|Read timed out"),("robolectric_sdk_missing",r"Unable to locate|Failed to fetch maven artifact"),("out_of_memory",r"OutOfMemoryError|Java heap space"),("packaging_graph_rejected",r"contains packaging tasks")]
-          stages={"PREP":"source_and_runner","INPUTS":"verified_downloads","NETWORK":"allowlist_setup","GRAPH":"graph","WARM":"dependency_warm","PRE_OFFLINE":"integrity_pre_offline","TEST_STAGE":"test_stage"}
+          stages={"PREP":"source_and_runner","INPUTS":"verified_gradle_distribution","NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks","WARM":"dependency_warm","PRE_OFFLINE":"integrity_pre_offline","TEST_STAGE":"test_stage"}
           for env,label in stages.items(): print(label+"="+(os.environ.get(env) or "not_run"))
           baseline=(w/"integrity-before-ok").is_file()
           after_warm=(w/"integrity-pre-offline-ok").is_file()
