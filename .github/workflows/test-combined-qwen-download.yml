@@ -139,6 +139,49 @@ jobs:
           git apply --index --whitespace=error-all "$recipe/acceptance-profile.patch"
           git write-tree > ../evidence/acceptance-tree.txt
           grep -Fx 07dc7a61ace82722d2ca89e95df81d5666e1afef ../evidence/acceptance-tree.txt
+          python3 - <<'DV_PHASE_TRACE'
+          from pathlib import Path
+          
+          root = Path("app/src/main/java/ru/dikora/app/data/ai")
+          def instrument(file, section, probes):
+              path = root / file
+              prefix, sep, body = path.read_text().partition(section)
+              assert sep, file
+              for anchor, label in probes:
+                  assert body.count(anchor) == 1, (file, anchor, body.count(anchor))
+                  indent = anchor[:len(anchor) - len(anchor.lstrip())]
+                  body = body.replace(anchor, indent + 'android.util.Log.i("DvQwenPhase", "' + label + '")\n' + anchor, 1)
+              path.write_text(prefix + sep + body)
+          
+          instrument("AiRepository.kt", "    suspend fun askStream(", [
+              ("        val isLocalLlmReady =", "repository/readiness.start"),
+              ("        if (AiTopicRouting.isFixedAppHelp(question) || useLocalEvidence(requested, mode, conversation.context) || !isLocalLlmReady) {", "repository/route.check"),
+              ("            return ask(conversationId, prompt, mode)", "repository/nonstream"),
+              ("            val baseline = engine.answer(question, mode, conversation.context, context, previous,", "repository/core.start"),
+              ("            val inference = localLlmProvider!!.answerStream(", "repository/stream.start"),
+              ("            if (inference.isFailure) {", "repository/stream.return"),
+              ("                return storage.update { latest ->\n                    requestJob?.ensureActive()", "repository/save.start"),
+          ])
+          instrument("AiProviderArchitecture.kt", "    suspend fun answerStream(", [
+              ("        val readiness = checkReadiness()", "provider/readiness.start"),
+              ("            modelPtr = LlamaCppRuntime.nativeLoadModel(modelFile.absolutePath, session.numThreads, session.maxContextTokens)", "provider/load.start"),
+              ("            ctxPtr = LlamaCppRuntime.nativeCreateContext(modelPtr, session.maxContextTokens, session.numThreads)", "provider/context.start"),
+              ("            val tokens = LlamaCppRuntime.nativeTokenize(modelPtr, fullPrompt.encodeToByteArray())", "provider/tokenize.start"),
+              ("            val evalOk = LlamaCppRuntime.nativeEval(ctxPtr, tokens, tokens.size)", "provider/prefill.start"),
+              ("            val decoder = Utf8TokenDecoder()", "provider/prefill.done"),
+              ("                if (piece.isNotEmpty()) responseStream.emitToken(piece)", "provider/token.callback"),
+              ("            Result.success(Unit)\n        } catch (cancelled: CancellationException)", "provider/stream.done"),
+          ])
+          
+          p = root / "AiProviderArchitecture.kt"
+          src = p.read_text()
+          needle = '                android.util.Log.i("DvQwenPhase", "provider/token.callback")'
+          assert src.count(needle) == 1
+          p.write_text(src.replace(needle, '                if (currentTokens < 3 || currentTokens % 32 == 0) {\n' + '    ' + needle + '\n                }'))
+          DV_PHASE_TRACE
+          git add app/src/main/java/ru/dikora/app/data/ai/{AiProviderArchitecture,AiRepository}.kt
+          git diff --cached --check
+          git write-tree > ../evidence/phase-trace-tree.txt
           bash scripts/ci/provision-llama-source.sh
           # Isolate native + debug suffix compilation from earlier JVM incremental artifacts.
           bash gradlew --no-daemon --max-workers=2 :app:clean
@@ -215,6 +258,29 @@ jobs:
         timeout-minutes: 6
         run: |
           set -euo pipefail
+          phase_capture() {
+            mkdir -p evidence/chat
+            adb logcat -d -v threadtime -s DvQwenPhase:I '*:S' | grep -E 'DvQwenPhase: (repository/(readiness.start|route.check|nonstream|core.start|stream.start|stream.return|save.start)|provider/(readiness.start|load.start|context.start|tokenize.start|prefill.start|prefill.done|token.callback|stream.done)) --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
+          grep -Fx PASS_OFFLINE_FIXTURE_APP_CHAT evidence/chat/offline-chat.txt
+      - name: Upload evidence only, never APK or model
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DALVETER-one-build-acceptance-evidence
+          path: |
+            evidence/TEST-ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest.xml
+            evidence/candidate-tree.txt
+            evidence/api.txt
+            evidence/apk.sha256
+            evidence/model-ui/
+            evidence/acceptance-tree.txt
+            evidence/phase-trace-tree.txt
+            evidence/region/
+            evidence/chat/
+          retention-days: 1
+ > evidence/chat/qwen-phases.txt || true
+          }
+          trap phase_capture EXIT
           timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
           grep -Fx PASS_OFFLINE_FIXTURE_APP_CHAT evidence/chat/offline-chat.txt
       - name: Upload evidence only, never APK or model
