@@ -260,25 +260,7 @@ jobs:
           set -euo pipefail
           phase_capture() {
             mkdir -p evidence/chat
-            adb logcat -d -v threadtime -s DvQwenPhase:I '*:S' | grep -E 'DvQwenPhase: (repository/(readiness.start|route.check|nonstream|core.start|stream.start|stream.return|save.start)|provider/(readiness.start|load.start|context.start|tokenize.start|prefill.start|prefill.done|token.callback|stream.done)) --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
-          grep -Fx PASS_OFFLINE_FIXTURE_APP_CHAT evidence/chat/offline-chat.txt
-      - name: Upload evidence only, never APK or model
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: DALVETER-one-build-acceptance-evidence
-          path: |
-            evidence/TEST-ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest.xml
-            evidence/candidate-tree.txt
-            evidence/api.txt
-            evidence/apk.sha256
-            evidence/model-ui/
-            evidence/acceptance-tree.txt
-            evidence/phase-trace-tree.txt
-            evidence/region/
-            evidence/chat/
-          retention-days: 1
- > evidence/chat/qwen-phases.txt || true
+            adb logcat -d -v threadtime -s DvQwenPhase:I '*:S' | grep -E 'DvQwenPhase: (repository/(readiness.start|route.check|nonstream|core.start|stream.start|stream.return|save.start)|provider/(readiness.start|load.start|context.start|tokenize.start|prefill.start|prefill.done|token.callback|stream.done))$' > evidence/chat/qwen-phases.txt || true
           }
           trap phase_capture EXIT
           timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
@@ -295,6 +277,7 @@ jobs:
             evidence/apk.sha256
             evidence/model-ui/
             evidence/acceptance-tree.txt
+            evidence/phase-trace-tree.txt
             evidence/region/
             evidence/chat/
           retention-days: 1
