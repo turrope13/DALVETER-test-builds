@@ -118,8 +118,10 @@ jobs:
           sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
           sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
           cat > proxy.py <<'PY'
-          import select,socket,socketserver
-          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org"}
+          import select,socket,socketserver,threading
+          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org","maven-central.storage-download.googleapis.com"}
+          reported=set()
+          report_lock=threading.Lock()
           class H(socketserver.StreamRequestHandler):
               rbufsize=0
               def handle(self):
@@ -132,6 +134,10 @@ jobs:
                   else: return
                   with socket.create_connection((host,443),20) as up:
                       up.settimeout(None)
+                      with report_lock:
+                          if host not in reported:
+                              print("repository_route="+host,flush=True)
+                              reported.add(host)
                       self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
                       sockets=[self.connection,up]
                       while True:
@@ -148,11 +154,29 @@ jobs:
               with open("port","x") as f: print(server.server_address[1],file=f)
               server.serve_forever()
           PY
-          python3 proxy.py >/dev/null 2>&1 &
+          python3 proxy.py >"$P0/repository-routes.log" 2>/dev/null &
           for _ in {1..50}; do test -s port && break; sleep .1; done
           test -s port
           cat > sdks.gradle <<'GROOVY'
           import org.gradle.api.tasks.testing.Test
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def expectedMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+              def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+              def repoUrls = { repos ->
+                  repos.findAll { it instanceof MavenArtifactRepository }.collect {
+                      it.url.toString().replaceAll('/+$', '')
+                  }
+              }
+              def pluginUrls = repoUrls(settings.pluginManagement.repositories)
+              def dependencyUrls = repoUrls(settings.dependencyResolutionManagement.repositories)
+              def mirror = System.getenv('DALVETER_CI_MAVEN_MIRROR') == '1' &&
+                  pluginUrls.contains(expectedMirror) && dependencyUrls.contains(expectedMirror)
+              def google = officialGoogle.any { pluginUrls.contains(it) } &&
+                  officialGoogle.any { dependencyUrls.contains(it) }
+              println("repository_config central_mirror=" + mirror + " android_google_maven=" + google)
+              if (!mirror || !google) throw new GradleException('Expected approved repository configuration not active')
+          }
           gradle.projectsEvaluated {
               gradle.rootProject.allprojects.each { p ->
                   p.tasks.withType(Test).configureEach { t ->
@@ -170,7 +194,7 @@ jobs:
           root=$(dirname "$0")
           cd "$root/src"
           g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
-          envs=(env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=0 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          envs=(env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
           user=(setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs)
           if [[ "$mode" == offline ]]; then
             sudo unshare --net -- sh -ec 'ip link set lo up; exec "$@"' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "$@"
@@ -261,7 +285,23 @@ jobs:
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
           [[ ! -e "$j" && ! -L "$j" ]]
-          echo 'warm=READY (not executed)'
+          echo 'warm=READY (test bodies not executed)'
+          python3 -I - "$P0" <<'PY'
+          import pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          with (root/"warm.log").open("rb") as stream:
+              log=stream.read(4*1024*1024).decode("utf-8","replace")
+          allowed={"SKIPPED","NO-SOURCE","UP-TO-DATE","FROM-CACHE","FAILED"}
+          for item in ("processDebugResources","compileDebugKotlin","compileDebugJavaWithJavac","kspDebugKotlin","compileDebugUnitTestKotlin","compileDebugUnitTestJavaWithJavac"):
+              match=re.search(r"^> Task :app:"+item+r"(?: ([^\r\n]+))?$",log,re.M)
+              if not match:
+                  outcome="NOT_OBSERVED"
+              else:
+                  suffix=match.group(1)
+                  outcome="OBSERVED_NO_SUFFIX" if suffix is None else suffix if suffix in allowed else "UNKNOWN"
+              print("warm_task="+item+" outcome="+outcome)
+          print("warm_R_jar_count="+str(sum(1 for f in (root/"src/app/build").rglob("R.jar") if f.is_file() and not f.is_symlink() and f.stat().st_size>0)))
+          PY
       - name: Verify exact tracked source and no APK/AAB again after writable warm-up
         id: preoffline
         shell: bash
@@ -301,6 +341,20 @@ jobs:
             if "$P0/integrity" after; then POST_INTEGRITY=YES; else POST_INTEGRITY=NO; fi
           else
             echo 'integrity_phase=after head_exact=UNAVAILABLE tree_exact=UNAVAILABLE tracked_clean=UNAVAILABLE apk_aab_count=UNAVAILABLE'
+          fi
+          if [[ -n "${P0:-}" ]]; then
+            for host in dl.google.com maven.google.com repo.maven.apache.org plugins.gradle.org plugins-artifacts.gradle.org maven-central.storage-download.googleapis.com; do
+              if [[ -f "$P0/repository-routes.log" && ! -L "$P0/repository-routes.log" ]] &&
+                grep -Fqx "repository_route=$host" "$P0/repository-routes.log"; then
+                echo "repository_connect_observed=$host"
+              fi
+            done
+            for stage in graph warm test; do
+              if [[ -f "$P0/$stage.log" && ! -L "$P0/$stage.log" ]] &&
+                grep -Fxq 'repository_config central_mirror=true android_google_maven=true' "$P0/$stage.log"; then
+                echo "repository_config_confirmed_stage=$stage central_mirror=true android_google_maven=true"
+              fi
+            done
           fi
           dep_log=''
           if [[ -n "${P0:-}" && "$GRAPH" == failure ]]; then dep_log="$P0/graph.log"; fi
