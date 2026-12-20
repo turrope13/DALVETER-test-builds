@@ -187,7 +187,7 @@ jobs:
           p="$RUNNER_TEMP/dv-acceptance"
           # Follow the measured scroll viewport, including when the emulator reports 1920 px.
           timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region --reuse-verified-forecast
-      - name: Download Qwen from the same app by explicit Wi-Fi-only action
+      - name: Download Qwen after the emulator confirms a validated Wi-Fi route
         timeout-minutes: 12
         run: |
           set -euo pipefail
