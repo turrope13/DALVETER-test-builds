@@ -196,14 +196,17 @@ jobs:
           src = p.read_text()
           prefix, sep, body = src.partition("Java_ru_dikora_app_data_ai_LlamaCppRuntime_nativeEval(")
           assert sep
+          body, next_jni, tail = body.partition("\nJNIEXPORT ")
+          assert next_jni and "jint nTokens" in body
           anchors = [
-              ("            std::lock_guard<std::mutex> lock(g_inference_mutex);\n            // TOCTOU", '            if (nTokens > 1) LOGI("DV_PREFILL_LOCK");\n'),
+              ("            std::lock_guard<std::mutex> lock(g_inference_mutex);\n            // DEF-1 TOCTOU", '            if (nTokens > 1) LOGI("DV_PREFILL_LOCK");\n'),
               ("                ret = llama_decode(ctx, batch);", '                if (nTokens > 1) LOGI("DV_PREFILL_DECODE chunk=%d offset=%d", chunk, offset);\n'),
           ]
           for key, line in anchors:
               assert body.count(key) == 1
               body = body.replace(key, line + key, 1)
-          p.write_text(prefix + sep + body)
+          assert body.count("DV_PREFILL_") == 2 and "DV_PREFILL_" not in tail
+          p.write_text(prefix + sep + body + next_jni + tail)
           DV_PHASE_TRACE
           git add app/src/main/java/ru/dikora/app/data/ai/{AiProviderArchitecture,AiRepository}.kt app/src/main/cpp/llama_jni.cpp
           git diff --cached --check
@@ -307,3 +310,4 @@ jobs:
             evidence/region/
             evidence/chat/
           retention-days: 1
+
