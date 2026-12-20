@@ -1,0 +1,318 @@
+name: P0 d955 isolated map JVM evidence
+on:
+  push:
+    branches: [p0-map-d955-exact-20261220-7bf1]
+permissions: {}
+jobs:
+  map:
+    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Verify the fixed public tree, no preexisting APK/AAB, and preinstalled Android and Java
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          w=$(mktemp -d /tmp/p0-map.XXXXXXXX)
+          chmod 755 "$w"
+          echo "P0=$w" >> "$GITHUB_ENV"
+          cat >"$w/integrity" <<'SH'
+          #!/bin/bash
+          set -uo pipefail
+          phase=$1
+          case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
+          w=$(dirname "$0")
+          sha=d955c7f34f3ab13eed70a466cac9f8dd064603ad
+          tree=3d172ef49f6916f478317987987176a4996eac6e
+          head_ok=UNAVAILABLE
+          tree_ok=UNAVAILABLE
+          tracked_ok=UNAVAILABLE
+          if id mapjvm >/dev/null 2>&1 && [[ -d "$w/src" && -d "$w/meta.git" ]]; then
+            g=(sudo /usr/bin/setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/mapjvm GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 /usr/bin/git --no-optional-locks --git-dir="$w/meta.git" --work-tree="$w/src" -c safe.directory="$w/src" -c core.fsmonitor=false -c core.hooksPath=/dev/null)
+            if actual=$("${g[@]}" rev-parse --verify HEAD 2>/dev/null); then
+              if [[ "$actual" == "$sha" ]]; then head_ok=YES; else head_ok=NO; fi
+            fi
+            if actual=$("${g[@]}" rev-parse --verify 'HEAD^{tree}' 2>/dev/null); then
+              if [[ "$actual" == "$tree" ]]; then tree_ok=YES; else tree_ok=NO; fi
+            fi
+            if [[ -e "$w/src/local.properties" || -L "$w/src/local.properties" ]]; then
+              tracked_ok=NO
+            elif actual=$("${g[@]}" status --porcelain=v1 --untracked-files=all 2>/dev/null); then
+              if [[ -z "$actual" ]]; then tracked_ok=YES; else tracked_ok=NO; fi
+            fi
+          fi
+          echo "integrity_phase=$phase head_exact=$head_ok tree_exact=$tree_ok tracked_clean=$tracked_ok"
+          if [[ "$head_ok" == YES && "$tree_ok" == YES ]]; then echo "source=$sha tree=$tree"; fi
+          packages=UNAVAILABLE
+          if result=$(sudo /usr/bin/python3 -I - "$w" /home/mapjvm 2>/dev/null <<'PY'
+          import os, sys
+          def fail(err):
+              raise err
+          count=0
+          for root in sys.argv[1:]:
+              if not os.path.exists(root):
+                  continue
+              if os.path.islink(root) or not os.path.isdir(root):
+                  raise SystemExit(2)
+              for _, dirs, files in os.walk(root, onerror=fail, followlinks=False):
+                  count+=sum(x.lower().endswith((".apk",".aab")) for x in files+dirs)
+          print(count)
+          PY
+          ); then
+            if [[ "$result" =~ ^[0-9]+$ ]]; then packages=$result; fi
+          fi
+          echo "integrity_phase=$phase apk_aab_count=$packages scope=isolated_work_and_gradle_home"
+          [[ "$head_ok" == YES && "$tree_ok" == YES && "$tracked_ok" == YES && "$packages" == 0 ]]
+          SH
+          chmod 755 "$w/integrity"
+          sudo useradd -m -s /usr/sbin/nologin mapjvm
+          sudo chmod 700 /home/mapjvm
+          sha=d955c7f34f3ab13eed70a466cac9f8dd064603ad
+          mkdir "$w/src"
+          git init -q --bare "$w/meta.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
+          git --git-dir="$w/meta.git" --work-tree="$w/src" -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          chmod -R a-w,go+rX "$w/meta.git"
+          sudo chown -hR mapjvm:mapjvm "$w/src"
+          "$w/integrity" before
+          touch "$w/integrity-before-ok"
+          test ! -e "$w/src/app/build/test-results"
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          "$JAVA_HOME_17_X64/bin/javac" -version | grep -E '^javac 17([.]|$)'
+          test -s "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
+          echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
+      - name: Verify Gradle distribution and the two SDK archives from official origins
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          python3 - <<'PY'
+          import urllib.request as u, urllib.parse as p, shutil
+          class Guard(u.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  t=p.urlsplit(newurl)
+                  if t.scheme!="https" or t.hostname!="release-assets.githubusercontent.com" or t.port not in (443,None) or t.username or t.password:
+                      raise RuntimeError("unapproved_gradle_redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
+          try:
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f: shutil.copyfileobj(r,f)
+          except Exception:
+              raise SystemExit("gradle_distribution_download_failed")
+          PY
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+          mkdir sdks
+          for version in 14-robolectric-10818077-i7 15-robolectric-12650502-i7; do
+            file="android-all-instrumented-$version.jar"
+            pin=$(jq -er --arg n "$file" '.[$n]' src/scripts/diagnostic/robolectric-lock.json)
+            [[ "$pin" =~ ^[0-9a-f]{128}$ ]]
+            url="https://repo.maven.apache.org/maven2/org/robolectric/android-all-instrumented/$version/$file"
+            status=$(curl --disable --noproxy '*' --proto '=https' -fsS --connect-timeout 15 --max-time 180 -o "sdks/$file" -w '%{http_code}' "$url")
+            test "$status" = 200
+            printf '%s  %s\n' "$pin" "sdks/$file" | sha512sum -c
+          done
+      - name: Limit the dependency bootstrap to official HTTPS repositories
+        id: network
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          # Bootstrap runs as a dedicated uid with no inherited cloud/Actions credentials.
+          # Only loopback (Gradle workers + this allowlisted proxy) is reachable by that uid.
+          uid=$(id -u mapjvm)
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
+          cat > proxy.py <<'PY'
+          import select,socket,socketserver
+          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org"}
+          class H(socketserver.StreamRequestHandler):
+              rbufsize=0
+              def handle(self):
+                  req=self.rfile.readline(512).split()
+                  if len(req)!=3 or req[0]!=b"CONNECT": return
+                  host,sep,port=req[1].decode("ascii").partition(":")
+                  if host not in ok or port!="443" or not sep: return
+                  for i in range(32):
+                      if self.rfile.readline(8192)==b"\r\n": break
+                  else: return
+                  with socket.create_connection((host,443),20) as up:
+                      up.settimeout(None)
+                      self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                      sockets=[self.connection,up]
+                      while True:
+                          ready,_,_=select.select(sockets,[],[],120)
+                          if not ready: return
+                          for s in ready:
+                              data=s.recv(65536)
+                              if not data: return
+                              (up if s is self.connection else self.connection).sendall(data)
+          class Server(socketserver.ThreadingTCPServer):
+              daemon_threads=True
+              def handle_error(self,*args): pass
+          with Server(("127.0.0.1",0),H) as server:
+              with open("port","x") as f: print(server.server_address[1],file=f)
+              server.serve_forever()
+          PY
+          python3 proxy.py >/dev/null 2>&1 &
+          for _ in {1..50}; do test -s port && break; sleep .1; done
+          test -s port
+          cat > sdks.gradle <<'GROOVY'
+          import org.gradle.api.tasks.testing.Test
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects.each { p ->
+                  p.tasks.withType(Test).configureEach { t ->
+                      t.systemProperty('robolectric.offline', 'true')
+                      t.systemProperty('robolectric.dependency.dir', System.getenv('DV_ROBOLECTRIC_DIR'))
+                  }
+              }
+          }
+          GROOVY
+          cat > rungradle <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          mode=$1
+          shift
+          root=$(dirname "$0")
+          cd "$root/src"
+          g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
+          envs=(env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=0 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          user=(setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs)
+          if [[ "$mode" == offline ]]; then
+            sudo unshare --net -- sh -ec 'ip link set lo up; exec "$@"' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "$@"
+          else
+            p=$(cat "$root/port")
+            sudo "${user[@]}" "${envs[@]}" "${g[@]}" "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=$p" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=$p" "$@"
+          fi
+          SH
+          chmod 755 rungradle
+      - name: Resolve AGP and check no-packaging task graph (not a test)
+        id: graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --dry-run >"$P0/graph.log" 2>&1
+          echo 'graph=READY'
+      - name: Populate clean dependencies and compile, without running test bodies
+        id: warm
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --test-dry-run >"$P0/warm.log" 2>&1
+          # Quarantine any dry-run placeholder results before the network-isolated run.
+          j="$P0/src/app/build/test-results/testDebugUnitTest"
+          if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
+          [[ ! -e "$j" && ! -L "$j" ]]
+          echo 'warm=READY (not executed)'
+      - name: Verify exact tracked source and no APK/AAB again after writable warm-up
+        id: preoffline
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/integrity" pre-offline
+          touch "$P0/integrity-pre-offline-ok"
+      - name: Execute only the immutable map class, offline with loopback only
+        id: test
+        shell: bash
+        run: |
+          set -euo pipefail
+          touch "$P0/started"
+          set +e
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.StarterBasemapOverviewUiTest --rerun >"$P0/test.log" 2>&1
+          rc=$?
+          set -e
+          echo "$rc" >"$P0/exit"
+          echo "gradle_exit=$rc"
+          exit "$rc"
+      - name: Publish only safe stage and exact-case evidence, never raw XML or stdout
+        if: always()
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          INPUTS: ${{ steps.inputs.outcome }}
+          NETWORK: ${{ steps.network.outcome }}
+          GRAPH: ${{ steps.graph.outcome }}
+          WARM: ${{ steps.warm.outcome }}
+          PRE_OFFLINE: ${{ steps.preoffline.outcome }}
+          TEST_STAGE: ${{ steps.test.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export POST_INTEGRITY=UNAVAILABLE
+          if [[ -n "${P0:-}" && -x "$P0/integrity" ]]; then
+            if "$P0/integrity" after; then POST_INTEGRITY=YES; else POST_INTEGRITY=NO; fi
+          else
+            echo 'integrity_phase=after head_exact=UNAVAILABLE tree_exact=UNAVAILABLE tracked_clean=UNAVAILABLE apk_aab_count=UNAVAILABLE'
+          fi
+          python3 - <<'PY'
+          import hashlib,os,re,sys,pathlib as P,xml.etree.ElementTree as ET
+          from collections import Counter
+          w=P.Path(os.environ.get("P0") or "/tmp/p0-missing")
+          cls="ru.dikora.app.ui.StarterBasemapOverviewUiTest"
+          expected={"firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn":"default","firstOpenInNativeGraphicsAtSameViewport":"native"}
+          report=ET.Element("safe-extract",kind="derived-not-raw-junit")
+          states={k:"NOT_RUN_NO_FRESH_CASE" for k in expected}
+          log=""
+          for name in ("test","warm","graph"):
+              if (w/(name+".log")).is_file():
+                  log=(w/(name+".log")).read_text(errors="replace")[-524288:]
+                  break
+          signatures=[("agp_plugin_missing",r"Plugin \[id: 'com\.android\.application'|com\.android\.application\.gradle\.plugin:8\.7\.3"),("missing_generated_R_jar",r"FileNotFoundException:[^\n]*R\.jar"),("offline_dependency_missing",r"No cached version|available for offline mode"),("kotlin_compile",r"Compilation error|CompilationErrorException"),("network_resolution",r"Could not (GET|HEAD|get resource)|UnknownHostException|Read timed out"),("robolectric_sdk_missing",r"Unable to locate|Failed to fetch maven artifact"),("out_of_memory",r"OutOfMemoryError|Java heap space"),("packaging_graph_rejected",r"contains packaging tasks")]
+          stages={"PREP":"source_and_runner","INPUTS":"verified_downloads","NETWORK":"allowlist_setup","GRAPH":"graph","WARM":"dependency_warm","PRE_OFFLINE":"integrity_pre_offline","TEST_STAGE":"test_stage"}
+          for env,label in stages.items(): print(label+"="+(os.environ.get(env) or "not_run"))
+          baseline=(w/"integrity-before-ok").is_file()
+          after_warm=(w/"integrity-pre-offline-ok").is_file()
+          after=os.environ["POST_INTEGRITY"]=="YES"
+          print("integrity_before="+str(baseline),"integrity_after_warm="+str(after_warm),"integrity_after="+str(after))
+          rc=(w/"exit").read_text().strip() if (w/"exit").is_file() else "NOT_STARTED"
+          if not re.fullmatch(r"[0-9]{1,3}|NOT_STARTED",rc): rc="INVALID"
+          print("gradle_exit="+rc)
+          good=False
+          viewports={mode:False for mode in expected.values()}
+          path=w/"src/app/build/test-results/testDebugUnitTest"/("TEST-"+cls+".xml")
+          if baseline and after_warm and after and (w/"started").is_file() and path.is_file() and path.resolve()==path and path.stat().st_size<=4_000_000 and path.stat().st_mtime_ns>=(w/"started").stat().st_mtime_ns:
+              data=path.read_bytes()
+              print("original_junit_sha256="+hashlib.sha256(data).hexdigest())
+              try:
+                  if b"<!DOCTYPE" in data or b"<!ENTITY" in data: raise ValueError()
+                  suite=ET.fromstring(data)
+                  counts=Counter()
+                  cases=suite.findall("testcase")
+                  output=suite.findtext("system-out","")
+                  for c in cases:
+                      n=re.sub(r"(?:\[34\]|\(\))$","",c.get("name",""))
+                      if c.get("classname")!=cls or n not in expected: continue
+                      counts[n]+=1
+                      states[n]=("SKIP" if c.find("skipped") is not None else "ERROR" if c.find("error") is not None else "FAIL" if c.find("failure") is not None else "PASS")
+                      if counts[n]>1: states[n]="DUPLICATE"
+                  good=suite.tag=="testsuite" and suite.get("name")==cls and len(cases)==2 and counts==Counter(expected.keys()) and all(s=="PASS" for s in states.values())
+                  for mode in expected.values():
+                      prefix="MAP-FIXTURE "+mode
+                      actual=re.findall(r"^"+re.escape(prefix)+r" viewport=([^\r\n]*)\r?$", output, re.M)
+                      viewports[mode]=actual==["480x1050dp"]
+                      print("viewport_exact_"+mode+"="+str(viewports[mode]))
+                      print("before_touch_"+mode+"="+str(any(line.startswith(prefix+" before-touch ") for line in output.splitlines())))
+                      print("after_touch_"+mode+"="+str(any(line.startswith((prefix+" after-touch-success ",prefix+" after-touch-timeout ")) for line in output.splitlines())))
+
+              except (ValueError,ET.ParseError): print("evidence=INVALID_XML")
+          elif (w/"started").is_file() and not (baseline and after_warm and after):
+              states={k:"UNVERIFIED_INTEGRITY_REJECTED" for k in expected}
+              print("evidence=WITHHELD_INTEGRITY_REJECTED")
+          else: print("evidence=NO_FRESH_TARGET_XML")
+          for n,s in states.items(): ET.SubElement(report,"testcase",classname=cls,name=n,status=s)
+          print(ET.tostring(report,encoding="unicode"))
+          if not (rc=="0" and good and all(viewports.values()) and baseline and after_warm and after):
+              failed_stage=next((label for env,label in stages.items() if os.environ.get(env)=="failure"),None)
+              reason=next((key for key,pattern in signatures if re.search(pattern,log,re.I)),None)
+              if reason is None:
+                  if failed_stage is not None: reason=failed_stage+"_failure"
+                  elif rc=="0" and good and not all(viewports.values()): reason="viewport_missing_or_mismatch"
+                  elif not (baseline and after_warm and after): reason="integrity_unavailable_or_rejected"
+                  elif not good: reason="exact_case_evidence_rejected"
+                  else: reason="unclassified_see_stage"
+              print("safe_blocker="+reason)
+              sys.exit(1)
+          PY
