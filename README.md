@@ -1,2 +1,2 @@
-# DALVETER-test-builds
-Public test build orchestration for DALVETER. Debug APKs only; not a RuStore release.
+# DALVETER / P0 isolated Actions branch
+No workflows at this staging commit.
