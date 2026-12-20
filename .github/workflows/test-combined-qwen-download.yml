@@ -265,7 +265,9 @@ jobs:
           git apply --index --whitespace=error-all "$RUNNER_TEMP/offline-chat.patch"
           git write-tree > ../evidence/chat-product-tree.txt
           grep -Fx 9fced6da8270ea45c7d3950f3451ef205dc09eaf ../evidence/chat-product-tree.txt
-          bash gradlew --no-daemon --max-workers=2 -PdalveterNativeAi=false :app:testDebugUnitTest --tests 'ru.dikora.app.ui.screens.AiAssistantFormattingTest'
+          # Prevent reuse of pre-profile Compose and KSP outputs from the earlier test.
+          bash gradlew --no-daemon --max-workers=2 :app:clean
+          bash gradlew --no-daemon --max-workers=2 --no-build-cache -Pkotlin.incremental=false -PdalveterNativeAi=false :app:testDebugUnitTest --tests 'ru.dikora.app.ui.screens.AiAssistantFormattingTest'
           cp app/build/test-results/testDebugUnitTest/TEST-ru.dikora.app.ui.screens.AiAssistantFormattingTest.xml ../evidence/
           python3 - "$recipe/check_offline_reply.py" <<'DV_REPLY_ORACLE'
           import sys
