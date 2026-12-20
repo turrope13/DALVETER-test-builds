@@ -277,6 +277,12 @@ jobs:
           a = 't.startswith("Основание: "+ATTRIBUTION)'
           assert s.count(a) == 1
           s = s.replace(a, 't.startswith(("Основание: "+ATTRIBUTION, "Основание: Локальная модель. Передано записей: "))')
+          a = 'PROMPT = "In Russian explain the difference between spin fishing and float fishing"'
+          assert s.count(a) == 1
+          s = s.replace(a, 'PROMPT = "Объясни по-русски разницу между спиннингом и поплавочной удочкой"')
+          a = 'sh("input","text",PROMPT.replace(" ","%s"))'
+          assert s.count(a) == 1
+          s = s.replace(a, 'assert "DV_TEXT_SET=1" in sh("am","instrument","-w","ru.dalveter.testinput/.SetText",timeout=30)')
           a = 'count=wait(observe,180)'
           assert s.count(a) == 1
           p.write_text(s.replace(a, 'count=wait(observe,230)'))
@@ -421,6 +427,80 @@ jobs:
           adb shell run-as "$pkg" mv files/ai_models/model.staging files/ai_models/qwen2.5-0.5b-instruct-q4.gguf
           mkdir -p evidence/model-ui
           printf 'HOST_STAGED_VERIFIED_FIXTURE\nsize=%s\nsha256=%s\n' "$size" "$sha" > evidence/model-ui/result.txt
+      - name: Install a disposable Unicode input helper for the Russian UI question
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME/platforms/android-35/android.jar"
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          tmp="$(mktemp -d "$RUNNER_TEMP/ru-input.XXXXXXXX")"
+          cd "$tmp"
+          mkdir classes dex
+          cat > AndroidManifest.xml <<'DV_MANIFEST'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.dalveter.testinput">
+              <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+              <application android:hasCode="true"/>
+              <instrumentation android:name=".SetText" android:targetPackage="ru.dalveter.testinput" />
+          </manifest>
+          DV_MANIFEST
+          cat > SetText.java <<'DV_JAVA'
+          package ru.dalveter.testinput;
+
+          import android.app.Activity;
+          import android.app.Instrumentation;
+          import android.os.Bundle;
+          import android.view.accessibility.AccessibilityNodeInfo;
+
+          public final class SetText extends Instrumentation {
+              @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+
+              @Override public void onStart() {
+                  Bundle result = new Bundle();
+                  try {
+                      getUiAutomation().waitForIdle(500, 3000);
+                      AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+                      if (root == null || !"ru.dikora.app.acceptancepilot".contentEquals(root.getPackageName())) {
+                          throw new IllegalStateException("Expected disposable app in the foreground");
+                      }
+                      AccessibilityNodeInfo target = editableComposer(root);
+                      if (target == null) throw new IllegalStateException("Expected editable synthetic composer");
+                      Bundle action = new Bundle();
+                      action.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                              "Объясни по-русски разницу между спиннингом и поплавочной удочкой");
+                      if (!target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, action)) {
+                          throw new IllegalStateException("Composer rejected the fixed test question");
+                      }
+                      result.putString("DV_TEXT_SET", "1");
+                      finish(Activity.RESULT_OK, result);
+                  } catch (Exception problem) {
+                      result.putString("DV_TEXT_SET", "0");
+                      result.putString("failure", problem.getClass().getSimpleName());
+                      finish(Activity.RESULT_CANCELED, result);
+                  }
+              }
+
+              private static AccessibilityNodeInfo editableComposer(AccessibilityNodeInfo node) {
+                  if (node == null) return null;
+                  String id = node.getViewIdResourceName();
+                  if (node.isEditable() && id != null &&
+                          (id.equals("dv_ai_question") || id.endsWith(":id/dv_ai_question"))) return node;
+                  for (int i = 0; i < node.getChildCount(); i++) {
+                      AccessibilityNodeInfo found = editableComposer(node.getChild(i));
+                      if (found != null) return found;
+                  }
+                  return null;
+              }
+          }
+          DV_JAVA
+          javac -encoding UTF-8 --release 8 -cp "$sdk" -d classes SetText.java
+          "$bt/d8" --min-api 26 --lib "$sdk" --output dex classes/ru/dalveter/testinput/SetText.class
+          "$bt/aapt2" link -I "$sdk" --manifest AndroidManifest.xml -o unsigned.apk
+          zip -qj unsigned.apk dex/classes.dex
+          "$bt/zipalign" -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -storetype PKCS12 -keystore disposable.p12 -storepass android -keypass android -alias testinput -keyalg RSA -keysize 2048 -validity 1 -dname CN=DALVETER-test-input
+          "$bt/apksigner" sign --ks disposable.p12 --ks-pass pass:android --key-pass pass:android --out testinput.apk aligned.apk
+          "$bt/apksigner" verify testinput.apk
+          adb install testinput.apk
       - name: Verify and capture the attributed offline reply in the same Android UI
         timeout-minutes: 6
         run: |
