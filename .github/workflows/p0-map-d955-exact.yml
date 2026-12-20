@@ -557,6 +557,55 @@ jobs:
           cls="ru.dikora.app.ui.StarterBasemapOverviewUiTest"
           expected={"firstOpenShowsBundledGeographyWithoutPersistingNetworkOptIn":"default","firstOpenInNativeGraphicsAtSameViewport":"native"}
           report=ET.Element("safe-extract",kind="derived-not-raw-junit")
+          phases=("before-touch","after-touch-success","after-touch-timeout","after-diagnostic-semantics-action")
+          marker=re.compile(r"^MAP-FIXTURE (default|native) ("+"|".join(phases)+r") toolbar=",re.M)
+          next_marker=re.compile(r"^MAP-FIXTURE ",re.M)
+          scalars=re.compile(r" keyToIndex=\[((?:-?[0-9]{1,6}(?:, -?[0-9]{1,6}){0,31})?)\] tags=([0-9]{1,4})/([0-9]{1,4}) editable=([0-9]{1,4})\r?$",re.M)
+          failure_class={"androidx.compose.ui.test.ComposeTimeoutException":"COMPOSE_TIMEOUT","java.lang.AssertionError":"ASSERTION","junit.framework.AssertionFailedError":"ASSERTION","java.lang.IllegalStateException":"ILLEGAL_STATE"}
+          failure_frame={61:"SETUP",64:"SETUP",69:"INITIAL_CONTENT",70:"INITIAL_CONTENT",71:"INITIAL_CONTENT",91:"TOOLBAR_TOUCH",93:"OPEN_PANEL_WAIT",114:"INPUT",115:"RESULT_WAIT",118:"RESULT_TAP",119:"RESULT_ASSERT",120:"CONSENT_ASSERT",121:"CONSENT_ASSERT",122:"ONLINE_MAP_TAP",123:"ONLINE_MAP_WAIT",124:"ONLINE_MAP_ASSERT",125:"STARTER_MAP_ABSENCE"}
+          frame_re=re.compile(r"^\s*at (?:app//)?ru\.dikora\.app\.ui\.StarterBasemapOverviewUiTest\.exercise\(StarterBasemapOverviewUiTest\.kt:([0-9]{1,4})\)\s*$",re.M)
+          def safe_map_receipt(output,cases,case_structure_ok):
+              if not case_structure_ok:
+                  print("map_fixture_details=WITHHELD_CASE_SET_MISMATCH")
+                  return
+              seen={}
+              for m in marker.finditer(output):
+                  key=(m[1],m[2])
+                  if key in seen:
+                      seen[key]="DUPLICATE"
+                      continue
+                  end=next_marker.search(output,m.end(),min(len(output),m.end()+16384))
+                  segment=output[m.end():end.start() if end else min(len(output),m.end()+16384)]
+                  matches=scalars.findall(segment)
+                  if len(matches)!=1:
+                      seen[key]="OBSERVED_UNPARSEABLE"
+                  else:
+                      raw_idx,merged,unmerged,editable=matches[0]
+                      idx=tuple(map(int,raw_idx.split(", "))) if raw_idx else ()
+                      seen[key]=(sum(v<0 for v in idx),sum(v>=0 for v in idx),int(merged),int(unmerged),int(editable))
+              for mode in expected.values():
+                  for phase in phases:
+                      details=seen.get((mode,phase),"NOT_OBSERVED")
+                      if isinstance(details,tuple):
+                          print(f"map_phase mode={mode} phase={phase} key_negative={details[0]} key_nonnegative={details[1]} tags_merged={details[2]} tags_unmerged={details[3]} editable={details[4]}")
+                      else:
+                          print(f"map_phase mode={mode} phase={phase} observation={details}")
+              for case in cases:
+                  name=re.sub(r"(?:\[34\]|\(\))$","",case.get("name",""))
+                  if case.get("classname")!=cls or name not in expected:
+                      continue
+                  err=case.find("failure")
+                  if err is None: err=case.find("error")
+                  if err is None: continue
+                  kind=failure_class.get(err.get("type",""),"OTHER")
+                  trace_lines=[]
+                  for line in (err.text or "")[:16384].splitlines()[:128]:
+                      if line.lstrip().startswith(("Suppressed:","Caused by:")):
+                          break
+                      trace_lines.append(line)
+                  frame=frame_re.search("\n".join(trace_lines))
+                  area=failure_frame.get(int(frame[1]),"OTHER_OWN_FRAME") if frame else "NO_OWN_FRAME"
+                  print(f"map_failure mode={expected[name]} class={kind} first_own_frame={area}")
           states={k:"NOT_RUN_NO_FRESH_CASE" for k in expected}
           log=""
           for name in ("test","warm","graph"):
@@ -592,7 +641,9 @@ jobs:
                       counts[n]+=1
                       states[n]=("SKIP" if c.find("skipped") is not None else "ERROR" if c.find("error") is not None else "FAIL" if c.find("failure") is not None else "PASS")
                       if counts[n]>1: states[n]="DUPLICATE"
-                  good=suite.tag=="testsuite" and suite.get("name")==cls and len(cases)==2 and counts==Counter(expected.keys()) and all(s=="PASS" for s in states.values())
+                  case_structure_ok=suite.tag=="testsuite" and suite.get("name")==cls and len(cases)==2 and counts==Counter(expected.keys())
+                  good=case_structure_ok and all(s=="PASS" for s in states.values())
+                  safe_map_receipt(output,cases,case_structure_ok)
                   for mode in expected.values():
                       prefix="MAP-FIXTURE "+mode
                       actual=re.findall(r"^"+re.escape(prefix)+r" viewport=([^\r\n]*)\r?$", output, re.M)
