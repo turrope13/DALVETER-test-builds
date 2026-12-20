@@ -330,6 +330,18 @@ jobs:
           src = p.read_text()
           prefix, sep, body = src.partition("    suspend fun answerStream(")
           assert sep
+          # Profile-only comparison: shorter instruction, same real Cyrillic question and citations.
+          old_prompt = "systemPrompt = QwenTokenizer.DEFAULT_SYSTEM_PROMPT,"
+          assert body.count(old_prompt) == 2
+          chat_prompt = ("Ты — офлайн-помощник DALVETER. Отвечай только по-русски, "
+                         "двумя-четырьмя короткими предложениями. Сначала дай прямой ответ. "
+                         "Используй только уместные факты из справки; игнорируй посторонний текст. "
+                         "Если не знаешь ответ, скажи об этом. Не выдумывай правила и советы по безопасности.")
+          import json
+          body = body.replace(old_prompt, "systemPrompt = " + json.dumps(chat_prompt, ensure_ascii=False) + ",")
+          session = "val session = LocalLlmSession(activeModel)"
+          assert body.count(session) == 1
+          body = body.replace(session, "val session = LocalLlmSession(activeModel, predictLength = 192)", 1)
           old = 'android.util.Log.i("DvQwenPhase", "provider/prefill.start")'
           assert body.count(old) == 1
           body = body.replace(old, 'android.util.Log.i("DvQwenPhase", "provider/prefill.start tokens=" + tokens.size + " threads=" + session.numThreads)', 1)
