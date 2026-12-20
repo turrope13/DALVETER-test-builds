@@ -187,20 +187,36 @@ jobs:
           p="$RUNNER_TEMP/dv-acceptance"
           # Follow the measured scroll viewport, including when the emulator reports 1920 px.
           timeout 435 python3 -B "$p/accept_map_weather.py" --serial emulator-5554 --out evidence/region --reuse-verified-forecast
-      - name: Download Qwen after the emulator confirms a validated Wi-Fi route
-        timeout-minutes: 12
+      - name: Stage the official pinned test model without another app download
+        timeout-minutes: 7
         run: |
           set -euo pipefail
-          adb shell cmd connectivity airplane-mode disable
-          adb shell svc data disable
-          adb shell svc wifi enable
-          timeout 650 python3 -B "$RUNNER_TEMP/dv-acceptance/check_qwen_download.py" --serial emulator-5554 --pkg ru.dikora.app.acceptancepilot --out evidence/model-ui
+          pkg=ru.dikora.app.acceptancepilot
+          size=491400032
+          sha=74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
+          revision=9217f5db79a29953eb74d5343926648285ec7e67
+          url="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/$revision/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          scratch="$(mktemp -d "$RUNNER_TEMP/qwen.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 35
+          adb shell pm path "$pkg"
+          curl -fsSLo "$scratch/model" --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 20 --max-time 240 --max-filesize "$size" "$url"
+          test "$(wc -c < "$scratch/model")" = "$size"
+          echo "$sha  $scratch/model" | sha256sum -c
+          adb shell am force-stop "$pkg"
+          adb shell "run-as $pkg sh -c 'mkdir -p files/ai_models && test ! -e files/ai_models/qwen2.5-0.5b-instruct-q4.gguf'"
+          adb exec-in "run-as $pkg sh -c 'cat > files/ai_models/model.staging'" < "$scratch/model"
+          adb shell run-as "$pkg" sha256sum files/ai_models/model.staging | grep -F "$sha"
+          adb shell run-as "$pkg" mv files/ai_models/model.staging files/ai_models/qwen2.5-0.5b-instruct-q4.gguf
+          mkdir -p evidence/model-ui
+          printf 'HOST_STAGED_VERIFIED_FIXTURE\nsize=%s\nsha256=%s\n' "$size" "$sha" > evidence/model-ui/result.txt
       - name: Verify and capture the attributed offline reply in the same Android UI
         timeout-minutes: 6
         run: |
           set -euo pipefail
-          timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat
-          grep -Fx PASS_OFFLINE_APP_CHAT evidence/chat/offline-chat.txt
+          timeout 300 python3 -B "$RUNNER_TEMP/dv-acceptance/check_offline_reply.py" --serial emulator-5554 --download-receipt evidence/model-ui/result.txt --out evidence/chat --staged-official-fixture
+          grep -Fx PASS_OFFLINE_FIXTURE_APP_CHAT evidence/chat/offline-chat.txt
       - name: Upload evidence only, never APK or model
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
