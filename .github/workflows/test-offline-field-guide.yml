@@ -1,0 +1,437 @@
+name: DALVETER offline field guide source tests
+on:
+  push:
+    branches: ['dot/combined-qwen-download-20261219']
+    paths: ['.github/workflows/test-offline-field-guide.yml']
+permissions:
+  contents: read
+concurrency:
+  group: dalveter-offline-field-guide
+  cancel-in-progress: false
+
+jobs:
+  weather-source:
+    if: github.repository == 'turrope13/DALVETER-test-builds' && github.ref == 'refs/heads/dot/combined-qwen-download-20261219'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      SOURCE_SHA: '9e49c54cab6221153333bf6e62e6b834afd32909'
+      SOURCE_TREE: '0d4f95119f9e9daf6afae99a9005a82259073f97'
+      DALVETER_CI_MAVEN_MIRROR: '1'
+    steps:
+      - name: Fetch candidate patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: control
+          persist-credentials: false
+      - name: Fetch exact public source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: turrope13/DALVETER
+          ref: 9e49c54cab6221153333bf6e62e6b834afd32909
+          path: candidate
+          persist-credentials: false
+      - name: Check exact source and patches
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          test -x "$JAVA_HOME_17_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          patch=../control/candidates/usability-weatherpilot-combined-9e49.patch
+          echo "2e36dba1319f0be891d329c17e6944d600279e6830f2bd6c3ace0088045ab4ac  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 973bfa04fdc023965fb03fba4eee52c789ce3d86
+          supplement=../control/candidates/quiet-home-field-icons-v2-weather-birds.patch
+          echo "5fb9833d81885b9c376119546b0d263ba25e7c35150a3c615f0513e0526ed6d5  $supplement" | sha256sum -c
+          git apply --index --whitespace=error-all "$supplement"
+          test "$(git write-tree)" = b3c01beee3fefb32a21e91e0b886ab7adf214137
+          fix=../control/candidates/online-map-import-fix.patch
+          echo "f025e74a09061c8cf72e4f811e5c0b03e11a98ecd3f203d4d68e501e4cf26fba  $fix" | sha256sum -c
+          git apply --index --whitespace=error-all "$fix"
+          test "$(git write-tree)" = e28c105baf3af4f8f76734962e6dec24032b96f6
+          russia=../control/candidates/russia-launch-repair.patch
+          echo "5131b55656891b8f3c26a128c62a94033fac4801186ddbae7f8a5d50669f6e31  $russia" | sha256sum -c
+          git apply --index --whitespace=error-all "$russia"
+          test "$(git write-tree)" = 74865c91dad870959ff3f9f2afbe1711e6fa75a1
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            echo "$hash  $patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'REGIONS'
+          e09dd80a52a1bbb8e42333f05f78da406d5f8afe6165e6770cf4a3ac843e1833 region-selection-onboarding.patch
+          cdf6b3dd52eea5a205d9a5e6d137e94a6b7ceefdbdb0a41f4105d960d137724b weather-from-chosen-region.patch
+          56f89f2f24d758f8371817697da063ea04b0c2087125b2ba8c030d285a2e8ca7 weather-public-centers-addon.patch
+          e8de3cb897ad6d51dc2e73638f2ceaf5cc0c922f7f683b83210ddf6f6aed5052 map-offline-place-search.patch
+          REGIONS
+          test "$(git write-tree)" = 00e7685639a5862c825219cbc057254a8c213223
+          while read -r hash file; do
+            patch="../control/candidates/$file"
+            echo "$hash  $patch" | sha256sum -c
+            git apply --index --whitespace=error-all "$patch"
+          done <<'NEXT'
+          37c273ac6a5e4a79739823a9930b6a93d269dbd45f82c307a33b955e2d9dc8bb encyclopedia-fish-v39.patch
+          0d0314a2ad54d7b23b7c0da0f4e601730625e403b600fde80f2aa5943c358b1f map-search-field-test.patch
+          NEXT
+          test "$(git write-tree)" = c43ed07b80334ab345d92da9ac88e36ed2c9b450
+          patch=../control/candidates/map-inline-place-search.patch
+          echo "05ff8289af239de5b320f537663611e690b58dadf53f03cd6f4a682ee6bd5986  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 32fe34fc465d2c9ade0c7656f8a044a2888485fd
+          patch=../control/candidates/forecast-display-clock-fix.patch
+          echo "2abb48fa9666df4de54e58263596ff80da247082ca2c266b4d535ae00d89bd02  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = ba8d0bea86d6a7db5ac41f37397555110223571e
+          patch=../control/candidates/ai-qwen-first-use.patch
+          echo "519ef4fba460633c8e05103486acaef31efa31ca6d0249b35821445037d96264  $patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$patch"
+          test "$(git write-tree)" = 5cc429ea305e6ef75a4c7ff0b5a979a4b9085071
+          git diff --check && git diff --cached --check
+          quiet=../control/candidates/weather-measurements-first-5cc429ea.patch
+          echo "6c5a47c6bd83295295739509a184eab7b3e53f880968f6c74129ee083e6f7aa4  $quiet" | sha256sum -c
+          git apply --index --whitespace=error-all "$quiet"
+          test "$(git write-tree)" = 9b1dacb2629e1e76dc6c3404750dd018207977c3
+          a11y=../control/candidates/pilot-weather-a11y.patch
+          echo "6d031f38495ee2f984706bb9ee9efd16e7c8db7467672c0cc27d0225fdb0d2ed  $a11y" | sha256sum -c
+          git apply --index --whitespace=error-all "$a11y"
+          test "$(git write-tree)" = f670851a5691f8d8bfaabb4f78babcf6846c54b2
+          diagnostic=../control/candidates/pilot-weather-a11y-diagnostic.patch
+          echo "639827fa75e73693f3f9281b0265a8601d8505067ee366277c82851a2278c09d  $diagnostic" | sha256sum -c
+          git apply --index --whitespace=error-all "$diagnostic"
+          test "$(git write-tree)" = e6fdecd2bb2d8954502170c7a241b8529847605e
+          repair=../control/candidates/pilot-weather-full-width.patch
+          echo "bbce33c986d40f6a1cc755d004998301ac0c4b04822bd92efcd03c8fa72d7dbe  $repair" | sha256sum -c
+          git apply --index --whitespace=error-all "$repair"
+          test "$(git rev-parse :app/src/main/java/ru/dikora/app/ui/screens/WeatherScreen.kt)" = b1f03e38c46c473c4a622e7a27ad5d6b7e3d93a1
+          test "$(git write-tree)" = 7c7db3fcb33678913a35192b0e92fc213d79e22d
+          merged="$RUNNER_TEMP/combined-source.patch"
+          cat ../control/candidates/combined-1950/combine-0{1,2,3,4,5,6,7}.part > "$merged"
+          echo "21ddf6e2ef7cc3f7f5122e898d1ab5911b2eaca784631f8345fdb17f8befcf02  $merged" | sha256sum -c
+          git apply --index --whitespace=error-all "$merged"
+          test "$(git write-tree)" = ac632c599266107a389737e3223a9eef5a3c939d
+          git diff --cached --check
+      - name: Test the progress text crash fix and keep Wi-Fi admission checks
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          test "$(git write-tree)" = ac632c599266107a389737e3223a9eef5a3c939d
+          repair=../control/candidates/combined-1950/qwen-progress-float.patch
+          echo "4e51f924f3d4990f40209ea058b11db48a9b8b0f71781171013917e2a0b5b94f  $repair" | sha256sum -c
+          git apply --index --whitespace=error-all "$repair"
+          test "$(git write-tree)" = ce61a2a982b6e33f678c6ad0677b4d2ade312512
+          mkdir -p ../evidence
+      - name: Apply exact chat and field-guide product patches
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          mkdir -p ../evidence
+          git write-tree > ../evidence/candidate-tree.txt
+          grep -Fx ce61a2a982b6e33f678c6ad0677b4d2ade312512 ../evidence/candidate-tree.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35' 'build-tools;35.0.0' > /dev/null
+          recipe="$RUNNER_TEMP/dv-acceptance"
+          python3 -B ../control/scripts/combined-device/acceptance_recipe.py "$recipe"
+          echo "60b58d9c6b7bcbd3920005cf2e8e9c706a8edf095dfaee870bc60d57acaf5dc1  $recipe/acceptance-profile.patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$recipe/acceptance-profile.patch"
+          git write-tree > ../evidence/acceptance-tree.txt
+          grep -Fx 07dc7a61ace82722d2ca89e95df81d5666e1afef ../evidence/acceptance-tree.txt
+          cat > "$RUNNER_TEMP/offline-chat.patch" <<'DV_CHAT_PATCH'
+          diff --git a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          --- a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          +++ b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          @@ -363,7 +363,8 @@
+                       }
+                       val baseline = engine.answer(question, mode, conversation.context, context, previous,
+                           preferences.userProfile, preferences.feedbackProfile)
+          -            val evidence = modelEvidence(context, baseline.sources, 5)
+          +            // Bound first-token latency on phones; keep the two highest-ranked verified citations.
+          +            val evidence = modelEvidence(context, baseline.sources, 2)
+                       val inference = localLlmProvider!!.answerStream(
+                           prompt = question,
+                           context = evidence.joinToString("\n", transform = ::modelExcerpt),
+          diff --git a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          --- a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          +++ b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          @@ -68,6 +68,7 @@
+           import androidx.compose.ui.Alignment
+           import androidx.compose.ui.Modifier
+           import androidx.compose.ui.platform.LocalClipboardManager
+          +import androidx.compose.ui.platform.LocalFocusManager
+           import androidx.compose.ui.semantics.Role
+           import androidx.compose.ui.text.AnnotatedString
+           import androidx.compose.ui.text.font.FontWeight
+          @@ -116,6 +117,7 @@
+               val scope = rememberCoroutineScope()
+               val visibleLaunchContext by rememberUpdatedState(launchContext)
+               val clipboard = LocalClipboardManager.current
+          +    val focusManager = LocalFocusManager.current
+               val conversationListState = rememberLazyListState()
+               var snapshot by remember { mutableStateOf<ru.dikora.app.data.ai.AiSnapshot?>(null) }
+               var error by remember { mutableStateOf<String?>(null) }
+          @@ -226,8 +228,8 @@
+               val messageCount = conversation?.messages?.size ?: 0
+               LaunchedEffect(conversation?.id, messageCount, processing) {
+                   if (processing || messageCount > 0) {
+          -            // The footer follows all messages and, while generating, the progress card.
+          -            conversationListState.scrollToItem(messageCount + if (processing) 1 else 0)
+          +            // Keep the response itself in view instead of scrolling past it to the footer.
+          +            conversationListState.scrollToItem(if (processing) messageCount else messageCount - 1)
+                   }
+               }
+               fun runWrite(
+          @@ -263,6 +265,7 @@
+                   val value = text.trim()
+                   if (processing || mutationLoading || value.isBlank()) return
+                   val submittedDraft = question.takeIf { fromComposer }
+          +        if (fromComposer) focusManager.clearFocus()
+                   val mode = selectedMode
+                   var owner = AiReplyOwner(launchContext, selectedConversationId)
+                   activeReplyOwner = owner
+          @@ -392,7 +395,9 @@
+                               }
+                           }
+                       }
+          -            AiNotice("Доступ к личным источникам управляется в «Приватности». Облачные ответы и интернет-поиск зависят от настроек AI.")
+          +            if (!processing && messageCount == 0) {
+          +                AiNotice("Доступ к личным источникам управляется в «Приватности». Облачные ответы и интернет-поиск зависят от настроек AI.")
+          +            }
+                           if (launchContext.module != null) AiNotice("Точка входа: ${launchContext.module.label}${launchContext.title?.let { " · $it" }.orEmpty()}. Контекст читается только при включённом доступе к этому модулю.")
+                           Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                               AiMode.entries.forEach { mode -> FilterChip(selected = selectedMode == mode, enabled = !processing, onClick = { selectedMode = mode; scope.launch { withContext(Dispatchers.IO) { repository.updatePreferences { it.copy(mode = mode) } }.also { if (it is AiWriteResult.Saved) snapshot = it.snapshot } } }, label = { Text(mode.label) }) }
+          @@ -507,13 +512,16 @@
+                                   item { Spacer(Modifier.height(16.dp)) }
+                               }
+                           }
+          -                if (processing) LinearProgressIndicator(Modifier.fillMaxWidth())
+          +                if (processing) {
+          +                    Text("Готовлю ответ…", modifier = Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelSmall)
+          +                    LinearProgressIndicator(Modifier.fillMaxWidth())
+          +                }
+                           TextButton(
+                               onClick = { send(fromComposer = true, encyclopediaOnly = true) },
+                               enabled = !processing && !mutationLoading && question.isNotBlank(),
+                               modifier = Modifier.padding(horizontal = 12.dp).dvTestTag("dv_ai_search_encyclopedia"),
+                           ) { Text("Найти офлайн в энциклопедии") }
+          -                if (current?.preferences != null && conversation?.messages.isNullOrEmpty()) {
+          +                if (!processing && current?.preferences != null && conversation?.messages.isNullOrEmpty()) {
+                               TextButton(
+                                   onClick = { showQwenSetup = true },
+                                   enabled = !processing && !mutationLoading,
+          @@ -1152,7 +1160,7 @@
+                       val headerTitle = when {
+                           user -> "Ты"
+                           message.evidenceSummary.startsWith("Офлайн-поиск по энциклопедии") -> "Энциклопедия · офлайн-поиск"
+          -                message.evidenceSummary.contains("Qwen", ignoreCase = true) -> "DALVETER AI · Qwen2.5 (On-Device)"
+          +                isQwenAnswerEvidence(message.evidenceSummary) -> "DALVETER AI · Qwen2.5 (On-Device)"
+                           message.evidenceSummary.contains("Wikipedia", ignoreCase = true) || message.text.contains("wikipedia", ignoreCase = true) -> "DALVETER AI · Интернет-поиск (Wikipedia)"
+                           else -> "DALVETER AI · Локальный эксперт Core 3.0"
+                       }
+          @@ -1331,6 +1339,11 @@
+           }
+           
+           
+          +// The text of the generated reply never determines its provider label.
+          +internal fun isQwenAnswerEvidence(summary: String): Boolean =
+          +    summary.startsWith("Локальная модель. Передано записей: ") ||
+          +        summary.startsWith("Ответ локальной нейросети Qwen2.5 с контекстом Core 3.0")
+          +
+           /** Presentation-only formatting for headings, bullets and paired bold markers. */
+           internal fun formatAssistantText(raw: String): AnnotatedString =
+               androidx.compose.ui.text.buildAnnotatedString {
+          diff --git a/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt b/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          --- a/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          +++ b/app/src/test/java/ru/dikora/app/ui/screens/AiAssistantFormattingTest.kt
+          @@ -4,6 +4,14 @@
+           import org.junit.Test
+           
+           class AiAssistantFormattingTest {
+          +    @Test fun onlyAuthoritativeLocalModelReceiptsAreLabelledQwen() {
+          +        assertEquals(true, isQwenAnswerEvidence("Локальная модель. Передано записей: 2. Они не подтверждают все выводы модели."))
+          +        assertEquals(true, isQwenAnswerEvidence("Ответ локальной нейросети Qwen2.5 с контекстом Core 3.0."))
+          +        assertEquals(false, isQwenAnswerEvidence("Qwen недоступна, ответ подготовлен другим способом."))
+          +        assertEquals(false, isQwenAnswerEvidence("Найден справочный материал про Qwen."))
+          +        assertEquals(false, isQwenAnswerEvidence("Ответ облачной модели (OpenRouter BYOK)."))
+          +    }
+          +
+               @Test fun headingsAndBold() {
+                   assertEquals("Заголовок\nВажно: текст", formatAssistantText("## Заголовок\n**Важно:** текст").text)
+               }
+          DV_CHAT_PATCH
+          echo "770b1fd94b26974fd42f34e8aa892272f0561b0a61fa6811c513df691682b7c9  $RUNNER_TEMP/offline-chat.patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$RUNNER_TEMP/offline-chat.patch"
+          git write-tree > ../evidence/chat-product-tree.txt
+          grep -Fx 9fced6da8270ea45c7d3950f3451ef205dc09eaf ../evidence/chat-product-tree.txt
+          cat > "$RUNNER_TEMP/field-guide.patch" <<'DV_FIELD_GUIDE'
+          diff --git a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          --- a/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          +++ b/app/src/main/java/ru/dikora/app/data/ai/AiRepository.kt
+          @@ -163,9 +163,12 @@
+                   val preferences = before.preferences.copy(mode = mode)
+                   if (preferences.providerMode == AiProviderMode.DISABLED) return AiWriteResult.Failure("Интеллектуальный ассистент отключён в настройках.")
+                   val previous = conversation.messages.filter { it.role == AiMessageRole.USER && it.createdAt >= (conversation.contextResetAt ?: 0L) }.takeLast(5).map { it.text }
+          +        val fieldGuide = findFishingMethodsGuide(question, mode, conversation.context)
+                   val fixedAppHelp = AiTopicRouting.isFixedAppHelp(question)
+                   val requested = engine.requestedModule(question, mode, conversation.context, previous)
+          -        val context = if (encyclopediaOnly) try {
+          +        val context = if (fieldGuide != null) {
+          +            AiContextRead(emptyList(), emptyList(), emptySet(), isPersonalDataEnabled = false)
+          +        } else if (encyclopediaOnly) try {
+                       gateway.read(preferences.copy(usePersonalData = false), AiLaunchContext(), AiModule.KNOWLEDGE)
+                   } catch (cancelled: CancellationException) {
+                       throw cancelled
+          @@ -181,7 +184,7 @@
+                   val isGearPriceSearch = listOf("найди", "купить", "цена", "цены", "дешевле", "эхолот", "катушк", "палатк", "комплект").any { question.contains(it, true) } &&
+                       (question.contains("руб", true) || question.contains("купить", true) || question.contains("дешев", true) || question.contains("эхолот", true) || question.contains("катушк", true))
+                   val structured = useLocalEvidence(requested, mode, conversation.context)
+          -        val productReport = if (!encyclopediaOnly && !fixedAppHelp && !structured && isGearPriceSearch) {
+          +        val productReport = if (fieldGuide == null && !encyclopediaOnly && !fixedAppHelp && !structured && isGearPriceSearch) {
+                       internetSearchEngine.searchProducts(question, isOnline = true, context.records)
+                   } else null
+           
+          @@ -205,7 +208,9 @@
+                   } else ""
+           
+                   // 2. Provider resolution: Local Neural (Qwen) -> Cloud (BYOK) -> Local Core 3.0 Fallback
+          -        var answer = if (encyclopediaOnly) {
+          +        var answer = if (fieldGuide != null) {
+          +            fieldGuide
+          +        } else if (encyclopediaOnly) {
+                       engine.searchEncyclopedia(question, context.records).let { result ->
+                           if (context.warnings.isEmpty()) result
+                           else result.copy(text = result.text + "\n\nСправочник прочитан с предупреждениями.", insufficientData = true)
+          @@ -323,6 +328,9 @@
+                   if (preferences.providerMode == AiProviderMode.DISABLED) return AiWriteResult.Failure("Интеллектуальный ассистент отключён в настройках.")
+                   val previous = conversation.messages.filter { it.role == AiMessageRole.USER && it.createdAt >= (conversation.contextResetAt ?: 0L) }.takeLast(5).map { it.text }
+                   val requested = engine.requestedModule(question, mode, conversation.context, previous)
+          +        if (findFishingMethodsGuide(question, mode, conversation.context) != null) {
+          +            return ask(conversationId, prompt, mode)
+          +        }
+                   val isLocalLlmReady = localLlmProvider != null &&
+                       (preferences.providerMode == AiProviderMode.AUTO || preferences.providerMode == AiProviderMode.ONLY_LOCAL) &&
+                       localLlmProvider.isReady()
+          diff --git a/app/src/main/java/ru/dikora/app/data/ai/FishingMethodsGuide.kt b/app/src/main/java/ru/dikora/app/data/ai/FishingMethodsGuide.kt
+          new file mode 100644
+          --- /dev/null
+          +++ b/app/src/main/java/ru/dikora/app/data/ai/FishingMethodsGuide.kt
+          @@ -0,0 +1,42 @@
+          +package ru.dikora.app.data.ai
+          +
+          +import java.util.Locale
+          +
+          +internal data class FishingMethodsReference(val text: String, val sourceLines: String)
+          +
+          +private val reviewedFishingMethods = FishingMethodsReference(
+          +    text = "Спиннингом обычно забрасывают искусственную приманку и ведут её проводкой. " +
+          +        "Поплавок удерживает насадку на выбранной глубине и показывает поклёвку. " +
+          +        "На течении поплавочную оснастку также можно отпускать в проплыв.",
+          +    sourceLines = "NYSDEC, Fishing Basics: https://dec.ny.gov/things-to-do/freshwater-fishing/learn-to-fish/tips-skills/basics\n" +
+          +        "Take Me Fishing, Cast and Retrieve Fishing: https://www.takemefishing.org/how-to-fish/fishing-with-lures/cast-and-retrieve-fishing/",
+          +)
+          +
+          +private val methodQuestion = Regex("\\b(разниц\\p{L}*|отлич\\p{L}*|сравн\\p{L}*|чем|или)\\b")
+          +private val spinning = Regex("\\bспиннинг\\p{L}*\\b")
+          +private val floatRig = Regex("\\bпоплав\\p{L}*\\b")
+          +private val otherQuestion = Regex("\\b(запрет\\p{L}*|разреш\\p{L}*|браконьер\\p{L}*|штраф\\p{L}*|закон\\p{L}*|охот\\p{L}*|куп\\p{L}*|цен\\p{L}*)\\b")
+          +
+          +/** One reviewed, non-personal guide topic; not a general intent router or factuality classifier. */
+          +internal fun findFishingMethodsGuide(
+          +    question: String,
+          +    mode: AiMode,
+          +    launch: AiLaunchContext,
+          +    reference: FishingMethodsReference? = reviewedFishingMethods,
+          +): AiAnswer? {
+          +    if (mode !in setOf(AiMode.LOCAL, AiMode.KNOWLEDGE) || launch.module != null || launch.recordId != null) return null
+          +    val normalized = question.lowercase(Locale.ROOT).replace('ё', 'е')
+          +    if (!methodQuestion.containsMatchIn(normalized) || !spinning.containsMatchIn(normalized) ||
+          +        !floatRig.containsMatchIn(normalized) || otherQuestion.containsMatchIn(normalized)) return null
+          +    return AiAnswer(
+          +        text = reference?.let { it.text + "\n\nИсточники:\n" + it.sourceLines }
+          +            ?: "Проверенной справки по этому сравнению нет. Не буду угадывать.",
+          +        sources = emptyList(),
+          +        evidenceSummary = if (reference == null) "Офлайн-справка DALVETER. Тема не подтверждена источниками."
+          +            else "Офлайн-справка DALVETER. Сравнение способов, не региональные правила рыбалки.",
+          +        insufficientData = reference == null,
+          +        nextActions = emptyList(),
+          +        mode = mode,
+          +        providerAttribution = AiProviderType.DETERMINISTIC_CORE,
+          +    )
+          +}
+          diff --git a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          --- a/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          +++ b/app/src/main/java/ru/dikora/app/ui/screens/AiAssistantScreen.kt
+          @@ -1159,6 +1159,7 @@
+                   Column(Modifier.padding(12.dp)) {
+                       val headerTitle = when {
+                           user -> "Ты"
+          +                message.evidenceSummary.startsWith("Офлайн-справка DALVETER.") -> "Справка DALVETER · без нейросети"
+                           message.evidenceSummary.startsWith("Офлайн-поиск по энциклопедии") -> "Энциклопедия · офлайн-поиск"
+                           isQwenAnswerEvidence(message.evidenceSummary) -> "DALVETER AI · Qwen2.5 (On-Device)"
+                           message.evidenceSummary.contains("Wikipedia", ignoreCase = true) || message.text.contains("wikipedia", ignoreCase = true) -> "DALVETER AI · Интернет-поиск (Wikipedia)"
+          diff --git a/app/src/test/java/ru/dikora/app/data/ai/FishingMethodsGuideTest.kt b/app/src/test/java/ru/dikora/app/data/ai/FishingMethodsGuideTest.kt
+          new file mode 100644
+          --- /dev/null
+          +++ b/app/src/test/java/ru/dikora/app/data/ai/FishingMethodsGuideTest.kt
+          @@ -0,0 +1,37 @@
+          +package ru.dikora.app.data.ai
+          +
+          +import org.junit.Assert.*
+          +import org.junit.Test
+          +
+          +class FishingMethodsGuideTest {
+          +    private val launch = AiLaunchContext()
+          +    private val question = "Объясни по-русски разницу между спиннингом и поплавочной удочкой"
+          +
+          +    @Test fun directQuestionHasGroundedDifferenceAndSources() {
+          +        val answered = requireNotNull(findFishingMethodsGuide(question, AiMode.LOCAL, launch))
+          +        assertEquals(AiProviderType.DETERMINISTIC_CORE, answered.providerAttribution)
+          +        assertFalse(answered.insufficientData)
+          +        assertTrue(answered.text.contains("проводкой"))
+          +        assertTrue(answered.text.contains("поклёвку"))
+          +        assertTrue(answered.text.contains("dec.ny.gov"))
+          +        assertTrue(answered.text.contains("takemefishing.org"))
+          +        assertTrue(answered.sources.isEmpty())
+          +    }
+          +
+          +    @Test fun paraphraseAndMissingReferenceNeverInvent() {
+          +        val paraphrase = "Чем поплавочная оснастка отличается от спиннинга?"
+          +        assertNotNull(findFishingMethodsGuide(paraphrase, AiMode.KNOWLEDGE, launch))
+          +        val missing = requireNotNull(findFishingMethodsGuide(paraphrase, AiMode.LOCAL, launch, reference = null))
+          +        assertTrue(missing.insufficientData)
+          +        assertTrue(missing.text.contains("не буду угадывать", ignoreCase = true))
+          +        assertFalse(missing.text.contains("https://"))
+          +    }
+          +
+          +    @Test fun legalPriceAndPersonalScopesAreNotHijacked() {
+          +        assertNull(findFishingMethodsGuide("Сравни запреты на поплавок и спиннинг", AiMode.LOCAL, launch))
+          +        assertNull(findFishingMethodsGuide("Сравни цены спиннинга и поплавочной удочки", AiMode.LOCAL, launch))
+          +        assertNull(findFishingMethodsGuide("Как настроить спиннинг?", AiMode.LOCAL, launch))
+          +        assertNull(findFishingMethodsGuide(question, AiMode.DATA, launch))
+          +        assertNull(findFishingMethodsGuide(question, AiMode.LOCAL, AiLaunchContext(AiModule.KNOWLEDGE, "article")))
+          +    }
+          +}
+          DV_FIELD_GUIDE
+          echo "3e843f1a6bafb6043bc82263bd9f4571ba5b1e18c0c5e1bd1c8aa6565a20e751  $RUNNER_TEMP/field-guide.patch" | sha256sum -c
+          git apply --index --whitespace=error-all "$RUNNER_TEMP/field-guide.patch"
+          git write-tree > ../evidence/field-guide-tree.txt
+          grep -Fx 6c1fe00f42e3e574ee2bbdb45d825e4460c05868 ../evidence/field-guide-tree.txt
+          git diff --cached --check
+      - name: Run anchored Android JVM tests without packaging
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          args=(--no-daemon --max-workers=2 --no-build-cache -Pkotlin.incremental=false -PdalveterNativeAi=false :app:testDebugUnitTest --tests ru.dikora.app.data.ai.FishingMethodsGuideTest --tests ru.dikora.app.ui.screens.AiAssistantFormattingTest --tests ru.dikora.app.ui.screens.AiModelDownloadAdmissionTest)
+          bash gradlew "${args[@]}" --dry-run > ../evidence/task-graph.txt
+          ! grep -Ei ':(assemble|bundle|sign|package)(Debug|Release)( |$)' ../evidence/task-graph.txt
+          bash gradlew "${args[@]}"
+          cp app/build/test-results/testDebugUnitTest/TEST-*.xml ../evidence/
+          test -z "$(find app/build/outputs -type f \( -name '*.apk' -o -name '*.aab' \) -print 2>/dev/null || true)"
+          printf 'NO_APK_OR_AAB\n' > ../evidence/package-guard.txt
+      - name: Upload source test evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: DALVETER-offline-field-guide-source-evidence
+          path: evidence/
+          retention-days: 1
