@@ -1,7 +1,7 @@
-name: P0 isolated journal plus compact map JVM evidence
+name: P0 isolated compact-map, journal and AI JVM evidence
 on:
   push:
-    branches: [p0-journal-map-integrated-20261221-a51b]
+    branches: [p0-map-journal-ai-integrated-20261221-a51b]
 permissions: {}
 jobs:
   map:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=f18c20075c382d5ebb406b801df3ec95f3498664
-          tree=50e542c34793b22f1dd320e99e7b436ca44c9c9f
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
+          tree=d68270d317d5017e9fe4df666e783313a97fa1cd
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=f18c20075c382d5ebb406b801df3ec95f3498664
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'f18c20075c382d5ebb406b801df3ec95f3498664:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '05c0330391ef45344b68a03723e17f6c64519d4b:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +285,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,14 +314,14 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute fixed ten integration cases, offline
+      - name: Execute fixed fourteen integration cases, offline
         id: test
         shell: bash
         run: |
           set -euo pipefail
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.availableRtl --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableLtr --tests ru.dikora.app.ui.screens.CompactMapViewportPanelTest.unavailableRtl --tests ru.dikora.app.data.journal.JournalRepositoryTest.earlyCompletionPreservesRoomAndPendingPlaceLinkUntilExactStart --tests ru.dikora.app.data.journal.JournalRepositoryTest.completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision --tests ru.dikora.app.data.journal.JournalRepositoryTest.statusChangesKeepOutingVersionIncreasingAfterClockMovesBack --tests ru.dikora.app.data.journal.JournalRepositoryTest.completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality --tests ru.dikora.app.data.journal.JournalRepositoryTest.noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval --tests ru.dikora.app.ui.JournalFinishDraftUiTest.earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -571,10 +571,18 @@ jobs:
                   "completionUsesWallTimeForManuallyBackdatedOutingNotFutureRevision",
                   "statusChangesKeepOutingVersionIncreasingAfterClockMovesBack",
                   "completedOutingRejectsLaterStartWithoutChangingRowOrPlaceLinkButAcceptsEquality",
-                  "noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval",
+                  "noteOnlyEditDoesNotBlockLegacyCompletedOutingWithInvertedInterval"
               ],
               "ru.dikora.app.ui.JournalFinishDraftUiTest": [
                   "earlyCompletionShowsErrorInsideDialogAndRetriesWithSameComment"
+              ],
+              "ru.dikora.app.ui.AiAssistantDraftUiTest": [
+                  "staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation",
+                  "inFlightReplyCannotCommitAfterOnlyPermissionsChange",
+                  "onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft"
+              ],
+              "ru.dikora.app.data.ai.AiModelHistoryPrivacyTest": [
+                  "promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked"
               ]
           }
           STAGES = {
@@ -622,7 +630,8 @@ jobs:
               markers = {"failure":"FAIL","error":"ERROR","skipped":"SKIP"}
               for el in root.findall("testcase"):
                   name = el.get("name", "")
-                  for suffix in ("()[34]","[34]","()"):
+                  suffixes = ("()",) if suite == "ru.dikora.app.data.ai.AiModelHistoryPrivacyTest" else ("()[34]","[34]","()")
+                  for suffix in suffixes:
                       if name.endswith(suffix):
                           name = name[:-len(suffix)]
                           break
@@ -695,12 +704,12 @@ jobs:
                                   statuses.update({(suite, m): v for m,v in fixed.items()})
                   else:
                       state = "INVALID_EXIT"
-              if state == "EXACT" and (len(reports) != 3 or
-                  [len(entry["cases"]) for entry in reports] != [4, 5, 1] or len(statuses) != 10):
+              if state == "EXACT" and (len(reports) != 5 or
+                  [len(entry["cases"]) for entry in reports] != [4, 5, 1, 3, 1] or len(statuses) != 14):
                   state = "MANIFEST_REJECTED"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"journal_map_integrated_ten","status":status,"state":state,
+              receipt = {"scope":"map_journal_ai_integrated_fourteen","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
