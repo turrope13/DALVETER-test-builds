@@ -13,11 +13,15 @@ totals or different raw XML digests do not show whether findings changed.
   XML analyzer identity, not run provenance or compatibility.
 - One finding is severity, rule ID, primary location, a sorted multiset of
   secondary locations, and its message. Locations identify normalized
-  repository-relative path, line and column. Only the exact declared
-  checkout prefix is stripped. For message equality, a distinct in-memory token
-  marks that prefix only at the start of a quoted path or at the first unquoted
-  path boundary. An ambiguous unquoted path tail and literal message text are
-  preserved; no substring of a foreign path is treated as the checkout. Message
+  repository-relative path, line and column. Only the exact declared checkout
+  prefix is stripped; POSIX backslashes stay literal, and only drive-rooted
+  Windows input accepts both separator spellings. A leading backslash in a
+  POSIX input is considered ambiguous. For message equality, a
+  distinct in-memory token marks that prefix only in a quoted whole path or in
+  the first unquoted path extending to the end of the message. Empty, `.` and
+  `..` components, earlier unquoted paths (including shell paths), and spaces in
+  the unquoted suffix leave the candidate literal rather than guessing. This is
+  a lexical comparison; it does not resolve filesystem links. Message
   bodies, location descriptions and absolute paths are never serialized. Line
   moves and rewritten wording conservatively become a new/removed pair.
 - A repeated identical finding counts repeatedly. The parser normalizes the

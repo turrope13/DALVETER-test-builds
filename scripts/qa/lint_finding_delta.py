@@ -17,9 +17,10 @@ MAX_PATH = 1024
 HEADER = {"format": "6", "by": "lint 8.7.3"}
 SEVERITIES = ("Fatal", "Error", "Warning", "Information")
 DIGEST = re.compile(r"[a-f0-9]{64}")
+WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
 MESSAGE_CANDIDATE = re.compile(
     r"""(?P<quote>(?<![\w\\])['"\x60])|(?<![^\s([{=<])"""
-    r"(?=[A-Za-z][\w+.-]*://|[A-Za-z]:[\\/]|[\w.-]*[\\/])"
+    r"""(?=[^\s'"\x60]*[\\/])"""
 )
 QUOTED_VALUE = {
     quote: re.compile(r"(?s)(?:[^" + quote + r"\\]|\\.)*" + quote)
@@ -38,11 +39,12 @@ def need(ok, code):
 
 def root_path(value):
     need(0 < len(value) <= MAX_PATH and not any(ord(c) < 32 for c in value), "ROOT")
-    value = value.replace("\\", "/").rstrip("/")
-    need(value.startswith("/") or re.match(r"[A-Za-z]:/", value), "ROOT")
-    if re.match(r"^[A-Za-z]:", value):
-        value = value[0].lower() + value[1:]
-    parts = value.lstrip("/").split("/")
+    windows = bool(WINDOWS_ABSOLUTE.match(value))
+    need(windows or value.startswith("/"), "ROOT")
+    if windows:
+        value = value[0].lower() + value[1:].replace("\\", "/")
+    value = value.rstrip("/")
+    parts = value[3 if windows else 1:].split("/")
     need(not any(part in ("", ".", "..") for part in parts), "ROOT")
     return value
 
@@ -50,9 +52,13 @@ def root_path(value):
 def repo_path(value, root):
     if not value or len(value) > MAX_PATH or any(ord(c) < 32 for c in value):
         return None
-    value = value.replace("\\", "/")
-    if re.match(r"^[A-Za-z]:", value):
-        value = value[0].lower() + value[1:]
+    if WINDOWS_ABSOLUTE.match(root):
+        value = value.replace("\\", "/")
+        if WINDOWS_ABSOLUTE.match(value):
+            value = value[0].lower() + value[1:]
+    elif value.startswith("\\"):
+        # An apparent Windows rooted/UNC path is not a POSIX report location.
+        return None
     if value.startswith("/") or ":" in value:
         if not value.startswith(root + "/"):
             return None
@@ -64,17 +70,30 @@ def repo_path(value, root):
     return relative if relative else None
 
 
-def checkout_prefixes(root):
-    prefixes = {root + "/", root.replace("/", "\\") + "\\"}
-    if re.match(r"^[a-z]:", root):
+def checkout_prefixes(root, windows):
+    prefixes = {root + "/"}
+    if windows:
+        prefixes.add(root.replace("/", "\\") + "\\")
         prefixes.update(p[0].upper() + p[1:] for p in tuple(prefixes))
     return tuple(sorted(prefixes))
 
 
-def message_key(message, prefixes):
+def canonical_message_suffix(path, windows, quoted):
+    if not path or any(ord(c) < 32 or not quoted and c.isspace() for c in path):
+        return False
+    if windows:
+        path = path.replace("\\", "/")
+    return all(
+        part not in ("", ".", "..") and ":" not in part
+        and (not windows or (part == part.rstrip(" .") and not any(c in '<>"|?*' for c in part)))
+        for part in path.split("/")
+    )
+
+
+def message_key(message, prefixes, windows):
     # A canonical checkout token is not representable by any literal message.
-    # Treat a quoted value as one unit. Beyond the first unquoted path, spaces
-    # could belong to that same path: leave the rest literal rather than guess.
+    # Treat a quoted value as one unit. Any earlier path-like token (including
+    # shell forms) or unquoted suffix with spaces can be ambiguous; don't guess.
     parts, literal_start, search_start = [], 0, 0
     while candidate := MESSAGE_CANDIDATE.search(message, search_start):
         quote = candidate["quote"]
@@ -87,12 +106,15 @@ def message_key(message, prefixes):
             search_start = quoted.end()
         else:
             path_limit = len(message)
-        for prefix in prefixes:
-            if message.startswith(prefix, path_start, path_limit):
-                parts.append(("literal", message[literal_start:path_start]))
-                parts.append(("checkout", ""))
-                literal_start = path_start + len(prefix)
-                break
+        if path_limit - path_start <= MAX_PATH:
+            for prefix in prefixes:
+                after_prefix = path_start + len(prefix)
+                if (message.startswith(prefix, path_start, path_limit) and
+                        canonical_message_suffix(message[after_prefix:path_limit], windows, bool(quote))):
+                    parts.append(("literal", message[literal_start:path_start]))
+                    parts.append(("checkout", ""))
+                    literal_start = after_prefix
+                    break
         if not quote:
             break
     parts.append(("literal", message[literal_start:]))
@@ -137,7 +159,8 @@ def read_report(raw, root, expected):
     need(document.tag == "issues" and document.attrib == HEADER, "REPORT_HEADER")
     need(not (document.text or "").strip() and len(document) <= MAX_FINDINGS, "REPORT_SCHEMA")
     findings, unresolved = defaultdict(list), []
-    prefixes = checkout_prefixes(root)
+    windows = bool(WINDOWS_ABSOLUTE.match(root))
+    prefixes = checkout_prefixes(root, windows)
     for ordinal, issue in enumerate(document, 1):
         need(issue.tag == "issue" and not (issue.text or "").strip() and
              not (issue.tail or "").strip() and len(issue) <= MAX_LOCATIONS, "ISSUE_SCHEMA")
@@ -162,7 +185,7 @@ def read_report(raw, root, expected):
         if comparable:
             # Lint's first location is primary; only additional locations are reordered.
             key = (severity, iid, tuple(locations[:1] + sorted(locations[1:])),
-                   message_key(message, prefixes))
+                   message_key(message, prefixes, windows))
             findings[key].append(ordinal)
         else:
             unresolved.append({"severity": severity, "id": iid, "ordinal": ordinal})

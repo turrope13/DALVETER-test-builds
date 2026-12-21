@@ -55,6 +55,49 @@ class LintDeltaTests(unittest.TestCase):
                 self.assertEqual((x["added"], x["removed"], x["retained"]), (2, 2, 0))
                 self.assertEqual(pub["state"], "REVIEW_REQUIRED")
 
+    def test_dot_or_empty_path_components_are_not_checkout_moves(self):
+        for suffix in ("../outside/Foo.kt", "src/../../outside/Foo.kt",
+                       "app/./Foo.kt", "app//Foo.kt"):
+            for template in ('At "{root}/{suffix}"', "At {root}/{suffix}"):
+                with self.subTest(suffix=suffix, template=template):
+                    a = issue(message=template.format(root=BASE, suffix=suffix))
+                    b = issue(message=template.format(root=NOW, suffix=suffix))
+                    pub, _ = compare(report(a), report(b))
+                    x = pub["groups"]["Warning"]
+                    self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+                    self.assertEqual(pub["state"], "REVIEW_REQUIRED")
+
+    def test_prefixed_external_paths_keep_ambiguous_suffix_literal(self):
+        for lead in ("~/external", "+outside/with spaces"):
+            with self.subTest(lead=lead):
+                a = issue(message=f"At {lead} {BASE}/{SAMPLE}")
+                b = issue(message=f"At {lead} {NOW}/{SAMPLE}")
+                x = self.group(report(a, a), report(b, b))
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (2, 2, 0))
+
+    def test_posix_backslash_does_not_alias_a_directory_separator(self):
+        for root in ("", "absolute"):
+            with self.subTest(root=root):
+                a = report(issue(r"app/dir\Foo.kt" if not root else BASE + r"/app/dir\Foo.kt"))
+                b = report(issue("app/dir/Foo.kt" if not root else NOW + "/app/dir/Foo.kt"))
+                x = self.group(a, b)
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+
+    def test_canonical_moved_posix_path_preserves_literal_backslash(self):
+        previous, current = r"/before/base\part", r"/after/current\part"
+        a = report(issue(previous + r"/app/dir\Foo.kt", message=f'At "{previous}/app/dir\\Foo.kt"'))
+        b = report(issue(current + r"/app/dir\Foo.kt", message=f'At "{current}/app/dir\\Foo.kt"'))
+        pub, _ = m.compare(a, b, previous, current, digest(a), digest(b))
+        x = pub["groups"]["Warning"]
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (0, 0, 1))
+
+    def test_canonical_windows_message_path_matches_after_checkout_move(self):
+        a = report(issue(r"C:\base\app\src\Foo.kt", message=r'At "C:\base\app\src\Foo.kt"'))
+        b = report(issue(r"c:\now\app\src\Foo.kt", message=r'At "c:\now\app\src\Foo.kt"'))
+        pub, _ = m.compare(a, b, r"c:\base", r"C:\now", digest(a), digest(b))
+        x = pub["groups"]["Warning"]
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (0, 0, 1))
+
     def test_literal_checkout_marker_does_not_equal_a_checkout_path(self):
         a = issue(message=f"At {BASE}/{SAMPLE}")
         b = issue(message=f"At <checkout>/{SAMPLE}")
@@ -134,7 +177,7 @@ class LintDeltaTests(unittest.TestCase):
     def test_unknown_location_counted_not_dropped_or_matched(self):
         for x in (issue("/external/SECRET_PATH/Foo.kt"), issue("../escape.kt"),
                   issue(NOW + "-lookalike/app/Q.kt"), issue(no_location=True),
-                  issue("file:///private/secret.kt")):
+                  issue("file:///private/secret.kt"), issue(r"\\server\private\Foo.kt")):
             with self.subTest(x=x):
                 j = report(x)
                 p, _ = compare(j, j)
