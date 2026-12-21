@@ -27,7 +27,11 @@ jobs:
       toJSON(github.event.forced) == 'false' &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha &&
-      github.run_attempt == '1'
+      github.run_attempt == '1' &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_sha == github.sha &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-journal-completed-edit-95dc7acc-acceptance-held.yml@refs/heads/p0-journal-completed-edit-95dc7acc-20261221-accept-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -35,17 +39,52 @@ jobs:
         id: prepare
         timeout-minutes: 4
         shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          CONTROLLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          approved_ref='refs/heads/p0-journal-completed-edit-95dc7acc-20261221-accept-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-journal-completed-edit-95dc7acc-acceptance-held.yml@refs/heads/p0-journal-completed-edit-95dc7acc-20261221-accept-held1'
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          # Validate the original typed push payload, not shell-coerced booleans.
+          /usr/bin/python3 -I - "$GITHUB_EVENT_PATH" "$approved_ref" "$CONTROLLER_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("journal_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict)
+              and type(repository.get("id")) is int
+              and repository["id"] == 1503109573
+              and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False
+              and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40
+              and event.get("after") == sys.argv[3]
+              and event.get("created") is True
+              and event.get("deleted") is False
+              and event.get("forced") is False
+          ):
+              raise SystemExit("journal_provenance=REJECTED")
+          PROVENANCE
           w=$(mktemp -d /tmp/p0-journal.XXXXXXXX)
           chmod 755 "$w"
           umask 077
           echo "P0=$w" >> "$GITHUB_ENV"
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           git init -q --bare "$w/controller.git"
-          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
-          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$GITHUB_SHA" ]]
-          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA"
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
           chmod 644 "$w/lint_warm_bridge.py"
           cat >"$w/pin-journal" <<'DALVETER_JOURNAL_PINS'
           #!/bin/bash
@@ -176,7 +215,20 @@ jobs:
           test -x /usr/bin/python3
           cat > sdks.gradle <<'GROOVY'
           import org.gradle.api.tasks.testing.Test
+          import org.gradle.api.tasks.testing.junit.JUnitOptions
           import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          def taskPath = ':app:testDebugUnitTest'
+          def mode = System.getenv('DV_JOURNAL_MODE')
+          def sdkDir = System.getenv('DV_ROBOLECTRIC_DIR')
+          def graphOnly = mode == 'graph'
+          def warm = mode == 'warm'
+          def runtime = mode in ['primary', 'legacy']
+          def primary = 'ru.dikora.app.ui.JournalCompletedEditUiTest.changedStartAfterEndShowsInlineErrorAndAllowsSavingAtEnd'
+          def legacy = 'ru.dikora.app.ui.JournalCompletedEditUiTest.legacyInvertedIntervalAllowsSavingNoteWithoutChangingStart'
+          if (!(graphOnly || warm || runtime) || !sdkDir) {
+              throw new GradleException('DALVETER journal mode rejected')
+          }
+          def expected = (graphOnly || warm ? [primary, legacy] : [mode == 'primary' ? primary : legacy]) as Set
           gradle.settingsEvaluated { settings ->
               def expectedMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
               def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
@@ -195,23 +247,49 @@ jobs:
               if (!mirror || !google) throw new GradleException('Expected approved repository configuration not active')
           }
           gradle.projectsEvaluated {
-              gradle.rootProject.allprojects.each { p ->
-                  p.tasks.withType(Test).configureEach { t ->
-                      t.systemProperty('robolectric.offline', 'true')
-                      if (t.name == 'testDebugUnitTest') {
-                          t.forkEvery = 1L
-                          t.maxParallelForks = 1
-                          t.failFast = false
-                      }
-                      t.systemProperty('robolectric.dependency.dir', System.getenv('DV_ROBOLECTRIC_DIR'))
-                  }
+              def t = gradle.rootProject.project(':app').tasks.named('testDebugUnitTest', Test).get()
+              t.failFast = false
+              t.ignoreFailures = false
+              t.maxParallelForks = 1
+              t.forkEvery = 1L
+              t.systemProperty('robolectric.offline', 'true')
+              t.systemProperty('robolectric.dependency.dir', sdkDir)
+              t.testLogging.showStandardStreams = false
+              def x = t.reports.junitXml
+              x.required.set(true)
+              x.outputPerTestCase = false
+              x.mergeReruns.set(false)
+              x.includeSystemOutLog.set(false)
+              x.includeSystemErrLog.set(false)
+          }
+          def gate = { t ->
+              def x = t.reports.junitXml
+              def report = new File(t.project.layout.buildDirectory.get().asFile, 'test-results/testDebugUnitTest')
+              if (gradle.startParameter.offline != runtime || gradle.startParameter.dryRun != graphOnly ||
+                  t.dryRun.get() != warm || t.failFast || t.ignoreFailures || !t.enabled ||
+                  t.maxParallelForks != 1 || t.forkEvery != 1L || t.testLogging.showStandardStreams ||
+                  !(t.options instanceof JUnitOptions) || t.project.plugins.hasPlugin('org.gradle.test-retry') ||
+                  t.filter.includePatterns || t.filter.excludePatterns || !t.filter.failOnNoMatchingTests ||
+                  (t.filter.commandLineIncludePatterns as Set) != expected ||
+                  t.options.includeCategories || t.options.excludeCategories || t.includes || t.excludes ||
+                  t.systemProperties['robolectric.offline'] != 'true' ||
+                  t.systemProperties['robolectric.dependency.dir'] != sdkDir ||
+                  !x.required.get() || x.outputPerTestCase || x.mergeReruns.get() ||
+                  x.includeSystemOutLog.get() || x.includeSystemErrLog.get() ||
+                  x.outputLocation.get().asFile.canonicalFile != report.canonicalFile) {
+                  throw new GradleException('DALVETER journal test configuration rejected')
               }
           }
           gradle.taskGraph.whenReady { graph ->
-              if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
-                  throw new GradleException('Only :app:testDebugUnitTest is admitted')
-              }
+              def tests = graph.allTasks.findAll { it instanceof Test }
+              if (tests*.path != [taskPath]) throw new GradleException('DALVETER journal graph rejected')
+              gate(tests[0])
               println('DV_JOURNAL_EXACT_TEST_GRAPH')
+          }
+          gradle.taskGraph.beforeTask { t ->
+              if (t.path == taskPath) {
+                  gate(t)
+              }
           }
           GROOVY
           cat > journal-stage-proof.py <<'PY'
@@ -277,7 +355,7 @@ jobs:
             legacy) scope=(--tests "$legacy") ;;
           esac
           g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
-          envs=(/usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/journaljvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/journaljvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          envs=(/usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/journaljvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/journaljvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" "DV_JOURNAL_MODE=$mode" LC_ALL=C.UTF-8)
           user=(/usr/bin/setpriv --reuid=journaljvm --regid=journaljvm --init-groups --no-new-privs)
           task=(:app:testDebugUnitTest "${scope[@]}" "${modeargs[@]}")
           if [[ "$mode" == primary || "$mode" == legacy ]]; then
@@ -322,8 +400,16 @@ jobs:
           case "$which" in primary|legacy) ;; *) exit 2 ;; esac
           root=$(dirname "$0")
           bucket="$root/case-$which"
+          for item in integrity-before-ok integrity-pre-offline-ok; do
+            [[ -f "$root/$item" && ! -L "$root/$item" ]]
+          done
           if [[ "$which" == legacy ]]; then
-            [[ -f "$root/case-primary/secured" && ! -L "$root/case-primary/secured" ]]
+            prior="$root/case-primary"
+            [[ -d "$prior" && ! -L "$prior" ]]
+            for item in secured offline-net-ok exit; do
+              [[ -f "$prior/$item" && ! -L "$prior/$item" ]]
+            done
+            [[ "$(cat -- "$prior/exit")" == 0 ]]
           fi
           "$root/integrity" "$which-pre"
           for part in src src/app src/app/build; do
@@ -380,7 +466,7 @@ jobs:
       - name: Verify pinned Robolectric SDKs from the Google Cloud Maven Central mirror
         id: robo
         timeout-minutes: 6
-        if: always() && !cancelled() && (steps.graph.outcome == 'success' || steps.graph.outcome == 'failure')
+        if: success() && steps.graph.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -472,6 +558,7 @@ jobs:
       - name: Verify exact tracked source and no APK/AAB again after writable warm-up
         id: preoffline
         timeout-minutes: 2
+        if: success() && steps.warm.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -483,6 +570,7 @@ jobs:
       - name: Verify changed start invalidates Save and equality allows saving
         id: primary
         timeout-minutes: 5
+        if: success() && steps.preoffline.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -490,7 +578,7 @@ jobs:
       - name: Verify legacy inverted interval keeps note-only edits
         id: legacy
         timeout-minutes: 5
-        if: always() && !cancelled() && steps.preoffline.outcome == 'success' && (steps.primary.outcome == 'success' || steps.primary.outcome == 'failure')
+        if: success() && steps.preoffline.outcome == 'success' && steps.primary.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
