@@ -78,6 +78,12 @@ variantKey = { variant, int depth ->
     [componentKey(variant.owner), text(variant.displayName), attrs(variant.attributes),
      capabilities, external.isPresent() ? variantKey(external.get(), depth + 1) : null]
 }
+final def validStoreKey = { String key ->
+    key ==~ /[1-9a-f][0-9a-f]{0,39}/
+}
+final def matchesStoreKey = { String key, byte[] sha1 ->
+    validStoreKey(key) && sha1.length == 20 && key == sha1.encodeHex().toString().replaceFirst(/^0+/, '')
+}
 final def observation = { configuration, Path cache, Map memo, long[] total ->
     require(configuration.state == Configuration.State.RESOLVED)
     def incoming = configuration.incoming
@@ -110,13 +116,16 @@ final def observation = { configuration, Path cache, Map memo, long[] total ->
         if (id[0] == 'project-output') return [id, v, text(p.fileName.toString()), 'logical']
         require(p.startsWith(cache) && p.toRealPath() == p)
         def relative = cache.relativize(p)
-        require(relative.nameCount == 5 && (0..2).every { i -> relative.getName(i).toString() == id[i + 1] } &&
-                (relative.getName(3).toString() ==~ /[0-9a-f]{40}/))
+        require(relative.nameCount == 5 && (0..2).every { i -> relative.getName(i).toString() == id[i + 1] })
+        String address = relative.getName(3).toString()
+        require(validStoreKey(address))
         if (!memo.containsKey(p)) {
             def before = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
             require(before.isRegularFile() && before.size() > 0 && before.size() <= 256 * 1024**2)
             total[0] += before.size()
             require(total[0] <= 4L * 1024**3)
+            // SHA-1 is the cache address only; retain SHA-256 for content parity.
+            def storeHash = MessageDigest.getInstance('SHA-1')
             def hash = MessageDigest.getInstance('SHA-256')
             Files.newInputStream(p, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).withCloseable { stream ->
                 byte[] bytes = new byte[65536]
@@ -125,6 +134,7 @@ final def observation = { configuration, Path cache, Map memo, long[] total ->
                 while ((got = stream.read(bytes)) > 0) {
                     n += got
                     require(n <= before.size())
+                    storeHash.update(bytes, 0, got)
                     hash.update(bytes, 0, got)
                 }
                 require(n == before.size())
@@ -132,6 +142,7 @@ final def observation = { configuration, Path cache, Map memo, long[] total ->
             def after = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
             require(before.fileKey() != null && before.fileKey() == after.fileKey() &&
                     before.lastModifiedTime() == after.lastModifiedTime() && before.size() == after.size())
+            require(matchesStoreKey(address, storeHash.digest()))
             memo[p] = hash.digest().encodeHex().toString()
         }
         [id, v, text(p.fileName.toString()), memo[p]]

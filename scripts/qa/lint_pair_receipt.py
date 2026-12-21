@@ -84,6 +84,31 @@ def attest(xml, log, rc):
     print(hashlib.sha256(raw).hexdigest())
 
 
+def valid_store_key(key):
+    return re.fullmatch(r"[1-9a-f][0-9a-f]{0,39}", key) is not None
+
+
+def matches_store_key(key, sha1):
+    # Gradle v8.9.0 GroupedAndNamedUniqueFileStore strips leading hex zeros.
+    return (valid_store_key(key) and re.fullmatch(r"[0-9a-f]{40}", sha1) is not None
+            and key == sha1.lstrip("0"))
+
+
+def cache_content(stream, expected_size, address):
+    need(expected_size > 0 and valid_store_key(address))
+    # SHA-1 is used only to validate the Gradle cache address; compare SHA-256.
+    store_hash = hashlib.sha1(usedforsecurity=False)
+    content_hash = hashlib.sha256()
+    read = 0
+    while part := stream.read(1024 * 1024):
+        read += len(part)
+        need(read <= expected_size)
+        store_hash.update(part)
+        content_hash.update(part)
+    need(read == expected_size and matches_store_key(address, store_hash.hexdigest()))
+    return content_hash.hexdigest()
+
+
 def cache_manifest(root):
     root = Path(root)
     need(root.is_absolute() and root.resolve(strict=True) == root and root.is_dir())
@@ -100,7 +125,7 @@ def cache_manifest(root):
             p = at / name
             rel = p.relative_to(root).parts
             need(len(rel) == 5 and not any(ord(ch) < 32 or ord(ch) == 127 for ch in str(p)))
-            need(re.fullmatch(r"[0-9a-f]{40}", rel[3]) is not None)
+            need(valid_store_key(rel[3]))
             files += 1
             need(files <= 50000)
             with os.fdopen(os.open(p, O), "rb") as f:
@@ -108,8 +133,7 @@ def cache_manifest(root):
                 need(stat.S_ISREG(a.st_mode) and a.st_nlink == 1 and a.st_size > 0)
                 size += a.st_size
                 need(size <= 4 * 1024**3)
-                # Record actual content, not the SHA-1-looking Gradle store path.
-                h = hashlib.file_digest(f, "sha256").hexdigest()
+                h = cache_content(f, a.st_size, rel[3])
                 b = os.fstat(f.fileno())
                 need((a.st_mtime_ns, a.st_ctime_ns, a.st_size, a.st_nlink)
                      == (b.st_mtime_ns, b.st_ctime_ns, b.st_size, b.st_nlink))
