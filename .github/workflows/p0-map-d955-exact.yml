@@ -1,7 +1,7 @@
-name: P0 isolated AI history and composer JVM evidence
+name: P0 isolated weather favorite and late GPS JVM evidence
 on:
   push:
-    branches: [p0-ai-history-draft-exact-20261221-a51b]
+    branches: [p0-weather-gps-favorite-exact-20261221-0310]
 permissions: {}
 jobs:
   map:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=dde6ff00e80328e25f48572925b96ca49f4e8649
-          tree=759ec4cb28326d36932545bad3c1514c7ecacbb2
+          sha=17987b799bf1c6396579e925bcd78fbd829c5a3c
+          tree=0c5eae59a1cd34cf9952fe0c8e6db7e6528aacc1
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=dde6ff00e80328e25f48572925b96ca49f4e8649
+          sha=17987b799bf1c6396579e925bcd78fbd829c5a3c
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'dde6ff00e80328e25f48572925b96ca49f4e8649:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '17987b799bf1c6396579e925bcd78fbd829c5a3c:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +285,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,14 +314,14 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute fixed four AI history cases, offline
+      - name: Execute one fixed delayed-GPS weather case, offline
         id: test
         shell: bash
         run: |
           set -euo pipefail
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.AiAssistantDraftUiTest.staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation --tests ru.dikora.app.ui.AiAssistantDraftUiTest.inFlightReplyCannotCommitAfterOnlyPermissionsChange --tests ru.dikora.app.ui.AiAssistantDraftUiTest.onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft --tests ru.dikora.app.data.ai.AiModelHistoryPrivacyTest.promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -559,16 +559,32 @@ jobs:
           import hashlib, json, os, pathlib, re, stat, sys, xml.etree.ElementTree as ET
           from collections import Counter
           
-          SUITES = {
-              "ru.dikora.app.ui.AiAssistantDraftUiTest": [
-                  "staleEncyclopediaReplyCannotCommitAfterAnotherWriterResetsTheConversation",
-                  "inFlightReplyCannotCommitAfterOnlyPermissionsChange",
-                  "onlyAUserQuestionCanBeReusedAndReuseNeverSubmitsOrReplacesADraft"
-              ],
-              "ru.dikora.app.data.ai.AiModelHistoryPrivacyTest": [
-                  "promptKeepsOnlyPostResetUserTurnsWhenOnePrivateModuleIsRevoked"
-              ]
-          }
+          SUITE = "ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest"
+          METHOD = "lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast"
+          SUITES = {SUITE: [METHOD]}
+
+          def direct_favorite_miss(failure):
+              # Compose 1.7.6 / Gradle 8.9, pinned fixture. Never emit wire text.
+              kind = "java.lang.AssertionError"
+              header = (kind + ": Failed: assertExists.\n"
+                        "Reason: Expected exactly '1' node but could not find any node that satisfies: "
+                        "((Text + EditableText contains 'Тестовый посёлок Б' (ignoreCase: false)) && (OnClick is defined))\n")
+              if failure.tag != "failure" or failure.attrib != {"message":header, "type":kind} or len(failure):
+                  return False
+              body = failure.text or ""
+              if len(body) > 65536 or not body.startswith(header + "\n") or not body.endswith("\n"):
+                  return False
+              frames = body[len(header) + 1:-1].split("\n")
+              if not 5 <= len(frames) <= 512 or any(
+                  not re.fullmatch(r"\tat [^\s()]+\([^\r\n()]*\)", frame) for frame in frames
+              ):
+                  return False
+              interaction = "\tat androidx.compose.ui.test.SemanticsNodeInteraction."
+              expected = [interaction + method + "(SemanticsNodeInteraction.kt:" + str(line) + ")"
+                          for method, line in (("fetchOneOrThrow",178), ("fetchOneOrThrow$default",150),
+                                               ("assertExists",125), ("assertExists$default",124))]
+              expected.append("\tat " + SUITE + "." + METHOD + "(WeatherGpsFavoriteSelectionUiTest.kt:118)")
+              return frames[:5] == expected and sum(SUITE in frame for frame in frames) == 1
           STAGES = {
               "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
               "NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks",
@@ -576,7 +592,7 @@ jobs:
           }
           LIMIT = 4 * 1024 * 1024
           
-          def inspect(directory, started, suite, cases):
+          def inspect(directory, started, suite, cases, direct_misses):
               filename = "TEST-" + suite + ".xml"
               if any(p.is_symlink() for p in (directory, *directory.parents)):
                   return "UNSAFE_PATH", {}, None
@@ -614,7 +630,7 @@ jobs:
               markers = {"failure":"FAIL","error":"ERROR","skipped":"SKIP"}
               for el in root.findall("testcase"):
                   name = el.get("name", "")
-                  suffixes = ("()[34]","[34]","()") if suite == "ru.dikora.app.ui.AiAssistantDraftUiTest" else ("()",)
+                  suffixes = ("()[34]","[34]","()")
                   for suffix in suffixes:
                       if name.endswith(suffix):
                           name = name[:-len(suffix)]
@@ -627,12 +643,18 @@ jobs:
                   if len(sub) > 1 or any(len(c) for c in sub):
                       return "INVALID_XML", {}, None
                   states[name] = markers[sub[0].tag] if sub else "PASS"
+                  if sub and direct_favorite_miss(sub[0]):
+                      direct_misses.append(name)
               if set(states) != set(cases):
                   return "CASE_SET_MISMATCH", {}, None
               totals = Counter(states.values())
               aggregates = {"tests":len(cases),"failures":totals["FAIL"],"errors":totals["ERROR"],"skipped":totals["SKIP"]}
               if any(root.get(k) != str(v) for k,v in aggregates.items()):
                   return "COUNT_MISMATCH", {}, None
+              # Reject nested markers/testcases; only direct case evidence is admissible.
+              if len(list(root.iter("testcase"))) != len(cases) or any(
+                      sum(1 for _ in root.iter(tag)) != totals[outcome] for tag, outcome in markers.items()):
+                  return "INVALID_XML", {}, None
               return "EXACT", states, hashlib.sha256(data).hexdigest()
           
           def verdict(state, states, rc):
@@ -652,6 +674,7 @@ jobs:
                   print(f"{label}={raw if raw in ('success','failure','cancelled','skipped') and not (key=='TEST_STAGE' and raw=='skipped') else 'not_run'}")
               p = pathlib.Path(os.environ.get("P0") or "/tmp/combined-jvm-missing")
               state, rc, reports, statuses = "NOT_STARTED", None, [], {}
+              direct_misses = []
               stamp, exitfile = p / "started", p / "exit"
               if stamp.is_file() and not exitfile.is_file():
                   state = "STARTED_NO_EXIT"
@@ -678,7 +701,7 @@ jobs:
                           else:
                               state = "EXACT"
                               for suite, cases in SUITES.items():
-                                  seen, fixed, digest = inspect(d, stamp.stat().st_mtime_ns, suite, cases)
+                                  seen, fixed, digest = inspect(d, stamp.stat().st_mtime_ns, suite, cases, direct_misses)
                                   item = {"suite":suite,"state":seen,"cases":fixed}
                                   if digest is not None:
                                       item["sha256"] = digest
@@ -688,15 +711,18 @@ jobs:
                                   statuses.update({(suite, m): v for m,v in fixed.items()})
                   else:
                       state = "INVALID_EXIT"
-              if state == "EXACT" and (len(reports) != 2 or
-                  [len(entry["cases"]) for entry in reports] != [3, 1] or len(statuses) != 4):
+              if state == "EXACT" and (len(reports) != 1 or
+                  [len(entry["cases"]) for entry in reports] != [1] or len(statuses) != 1):
                   state = "MANIFEST_REJECTED"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"ai_history_draft_four","status":status,"state":state,
+              receipt = {"scope":"weather_gps_favorite_exact_one","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
+              if (state == "EXACT" and status == "FAIL" and rc == 1 and
+                  statuses == {(SUITE,METHOD):"FAIL"} and direct_misses == [METHOD]):
+                  receipt["failure_category"] = "FAVORITE_BUTTON_MISSING_AFTER_ACCEPTED_GPS_LINE_118"
               print(json.dumps(receipt, sort_keys=True))
               if code != 0:
                   stage = next((name for key,name in STAGES.items() if os.environ.get(key) == "failure"), None)
