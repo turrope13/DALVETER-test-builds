@@ -9,7 +9,6 @@ jobs:
     # HOLD. This scheduler diagnostic is separate from the original foreground regression.
     # Independent review and a distinct future first-create activation are required.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
