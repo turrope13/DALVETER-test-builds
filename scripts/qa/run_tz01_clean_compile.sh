@@ -342,17 +342,35 @@ stop_worker
 integrity warm-after warm
 printf 'tz01_warm=COMPILED seconds=%d tests=NOT_RUN\n' "$((SECONDS-warm_start))"
 
-stage=seal-cache
+stage=seal-cache-copy
 cd "$w"
 mkdir -m 755 "$w/shared-deps"
 sudo -n "${py[@]}" seal-cache "$w/home-warm/gradle/caches/modules-2" "$w/shared-deps/modules-2" >"$w/cache-before.proof"
+stage=seal-cache-readback
 sudo -n "${py[@]}" check-cache "$w/shared-deps/modules-2" >"$w/cache-sealed.proof"
 chmod 555 "$w/shared-deps"
+stage=seal-cache-receipt
 cmp -s "$w/cache-before.proof" "$w/cache-sealed.proof"
 # Retire both warm trees behind a runner-owned 0700 parent. Only the sealed module snapshot crosses lanes.
+stage=seal-cache-quarantine
 mkdir -m 700 "$w/warm-quarantine"
 sudo -n mv -T -- "$w/src-warm" "$w/warm-quarantine/source"
-mv -T -- "$w/meta-warm.git" "$w/warm-quarantine/git-metadata"
+stage=seal-cache-quarantine-metadata
+# A cross-parent Linux rename checks write access on the moved directory.
+# Stop the worker, preserve the sealed inode, and do not replace any destination.
+stop_worker
+[[ -d "$w/warm-quarantine" && ! -L "$w/warm-quarantine" &&
+   "$(stat -c '%u:%a' -- "$w/warm-quarantine")" == "$(id -u):700" &&
+   -d "$w/meta-warm.git" && ! -L "$w/meta-warm.git" &&
+   "$(stat -c '%u:%a' -- "$w/meta-warm.git")" == "$(id -u):555" &&
+   "$(stat -c '%d' -- "$w/meta-warm.git")" == "$(stat -c '%d' -- "$w/warm-quarantine")" &&
+   ! -e "$w/warm-quarantine/git-metadata" && ! -L "$w/warm-quarantine/git-metadata" ]]
+metadata_identity=$(stat -c '%d:%i:%u:%a' -- "$w/meta-warm.git")
+sudo -n /usr/bin/mv --no-clobber -T -- "$w/meta-warm.git" "$w/warm-quarantine/git-metadata"
+[[ ! -e "$w/meta-warm.git" && ! -L "$w/meta-warm.git" &&
+   -d "$w/warm-quarantine/git-metadata" && ! -L "$w/warm-quarantine/git-metadata" &&
+   "$(stat -c '%d:%i:%u:%a' -- "$w/warm-quarantine/git-metadata")" == "$metadata_identity" ]]
+stage=seal-cache-quarantine
 sudo -n mv -T -- "$w/home-warm" "$w/warm-quarantine/home"
 [[ ! -e "$w/src-warm" && ! -L "$w/src-warm" && ! -e "$w/home-warm" && ! -L "$w/home-warm" ]]
 [[ -d "$w/warm-quarantine" && ! -L "$w/warm-quarantine" &&
