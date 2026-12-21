@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-offline-byte-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-offline-byte-held1
+  group: p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -797,7 +797,7 @@ jobs:
           import os, re, resource, stat, subprocess, sys, tempfile
           
           LIMITS = dict(boot=128, api=128, abi=128, qemu=128, user=128, airplane=128, wifi=128,
-                        default=1024 * 1024)
+                        wifi_runtime=2 * 1024 * 1024, default=1024 * 1024)
           
           def capture(argv, seconds, limit, directory):
               # The child can only write a bounded regular private file, and no raw data reaches Bash.
@@ -829,6 +829,18 @@ jobs:
                   return unknown
               if any(row and not row.isprintable() for row in lines):
                   return unknown
+              if kind == "wifi_runtime":
+                  # Android 15 ActiveModeWarden.dump prints a separate Warden state enum; 'cmd wifi status'
+                  # is intentionally not used, because it labels every non-ENABLED enum as "disabled".
+                  heads = [i for i, row in enumerate(lines) if row.strip() == "Dump of WifiActiveModeWarden"]
+                  states = [i for i, row in enumerate(lines) if row.lstrip().startswith("Wi-Fi is ")]
+                  if (len(heads) != 1 or len(states) != 1 or states[0] != heads[0] + 2
+                          or lines[heads[0]] != "Dump of WifiActiveModeWarden"
+                          or not re.fullmatch(r"Current wifi mode: .+", lines[heads[0] + 1])):
+                      return unknown
+                  return {"Wi-Fi is disabled": "DISABLED", "Wi-Fi is enabled": "ENABLED",
+                          "Wi-Fi is enabling": "ENABLING", "Wi-Fi is disabling": "DISABLING"}.get(
+                              lines[states[0]], unknown)
               if kind == "default":
                   rows = [row for row in lines if re.match(r"^ *Active default network *:", row)]
                   if len(rows) == 1 and re.fullmatch(r" *Active default network: none *", rows[0]):
@@ -969,52 +981,88 @@ jobs:
             observe_adb "$budget" "$@"
           }
           offline_probe() {
-            local deadline=$1 value
+            local deadline=$1 value setting runtime route reason
             if ! value=$(poll_d "$deadline" airplane shell settings get global airplane_mode_on); then
-              echo OFFLINE_POLL_AIRPLANE_READ
+              echo 'OFFLINE_POLL_AIRPLANE_READ NOT_READ NOT_READ NOT_READ'
               return
             fi
             case "$value" in
               1) ;;
-              0) echo OFFLINE_POLL_AIRPLANE_NOT_ENABLED; return ;;
-              *) echo OFFLINE_POLL_AIRPLANE_UNKNOWN; return ;;
+              0) echo 'OFFLINE_POLL_AIRPLANE_NOT_ENABLED NOT_READ NOT_READ NOT_READ'; return ;;
+              *) echo 'OFFLINE_POLL_AIRPLANE_UNKNOWN NOT_READ NOT_READ NOT_READ'; return ;;
             esac
-            if ! value=$(poll_d "$deadline" wifi shell settings get global wifi_on); then
-              echo OFFLINE_POLL_WIFI_READ
-              return
+            if value=$(poll_d "$deadline" wifi shell settings get global wifi_on); then
+              case "$value" in
+                0) setting=DISABLED ;;
+                1) setting=ENABLED ;;
+                2) setting=APM_OVERRIDE ;;
+                3) setting=APM_DISABLED ;;
+                *) setting=UNKNOWN ;;
+              esac
+            else
+              setting=READ_FAILED
             fi
-            case "$value" in
-              0) ;;
-              3) echo OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE; return ;;
-              1|2) echo OFFLINE_POLL_WIFI_NOT_ZERO; return ;;
-              *) echo OFFLINE_POLL_WIFI_UNKNOWN; return ;;
+            if value=$(poll_d "$deadline" wifi_runtime shell dumpsys wifi); then
+              case "$value" in DISABLED|ENABLED|ENABLING|DISABLING) runtime=$value ;; *) runtime=UNKNOWN ;; esac
+            else
+              runtime=READ_FAILED
+            fi
+            if value=$(poll_d "$deadline" default shell dumpsys connectivity); then
+              case "$value" in
+                OFFLINE_WITNESSED) route=NONE ;;
+                OFFLINE_POLL_DEFAULT_PRESENT) route=PRESENT ;;
+                *) route=UNKNOWN ;;
+              esac
+            else
+              route=READ_FAILED
+            fi
+            # The independent runtime and default reads never let a nonzero persistent setting pass.
+            case "$setting:$runtime:$route" in
+              ENABLED:*|APM_OVERRIDE:*) reason=OFFLINE_POLL_WIFI_NOT_ZERO ;;
+              APM_DISABLED:*) reason=OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE ;;
+              UNKNOWN:*) reason=OFFLINE_POLL_WIFI_UNKNOWN ;;
+              READ_FAILED:*) reason=OFFLINE_POLL_WIFI_READ ;;
+              DISABLED:READ_FAILED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_READ ;;
+              DISABLED:ENABLED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_ENABLED ;;
+              DISABLED:ENABLING:*|DISABLED:DISABLING:*) reason=OFFLINE_POLL_WIFI_RUNTIME_TRANSITION ;;
+              DISABLED:UNKNOWN:*) reason=OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN ;;
+              DISABLED:DISABLED:READ_FAILED) reason=OFFLINE_POLL_DEFAULT_READ ;;
+              DISABLED:DISABLED:PRESENT) reason=OFFLINE_POLL_DEFAULT_PRESENT ;;
+              DISABLED:DISABLED:UNKNOWN) reason=OFFLINE_POLL_DEFAULT_UNKNOWN ;;
+              DISABLED:DISABLED:NONE) reason=OFFLINE_WITNESSED ;;
+              *) reason=OFFLINE_POLL_UNKNOWN ;;
             esac
-            if ! value=$(poll_d "$deadline" default shell dumpsys connectivity); then
-              echo OFFLINE_POLL_DEFAULT_READ
-              return
-            fi
-            printf '%s\n' "$value"
+            printf '%s %s %s %s\n' "$reason" "$setting" "$runtime" "$route"
           }
           offline() {
-            local deadline=$((SECONDS+45)) state=OFFLINE_POLL_DEADLINE
+            local phase=$1 deadline=$((SECONDS+45)) reason=OFFLINE_POLL_DEADLINE outcome
+            local setting=NOT_READ runtime=NOT_READ route=NOT_READ extra=''
             while (( SECONDS < deadline )); do
-              state=$(offline_probe "$deadline") || state=OFFLINE_POLL_UNKNOWN
-              if [[ "$state" == OFFLINE_WITNESSED ]]; then
+              outcome=$(offline_probe "$deadline") || outcome='OFFLINE_POLL_UNKNOWN NOT_READ NOT_READ NOT_READ'
+              read -r reason setting runtime route extra <<<"$outcome"
+              if [[ -n "$extra" || -z "$reason" || -z "$setting" || -z "$runtime" || -z "$route" ]]; then
+                block OFFLINE_POLL_UNKNOWN
+              fi
+              if [[ "$reason" == OFFLINE_WITNESSED ]]; then
+                [[ "$setting:$runtime:$route" == DISABLED:DISABLED:NONE ]] || block OFFLINE_POLL_UNKNOWN
                 (( SECONDS < deadline )) || block OFFLINE_POLL_DEADLINE
                 return 0
               fi
               if (( SECONDS < deadline )); then sleep 1; fi
             done
-            block "$state"
+            if [[ "$setting" != NOT_READ ]]; then
+              printf 'WIFI_SAMPLE_V1:%s:%s:%s:%s\n' "$phase" "$setting" "$runtime" "$route"
+            fi
+            block "$reason"
           }
           # END GUEST OFFLINE EVIDENCE
           echo AVD_BOOT_IDENTITY_OBSERVED
           configure_offline
-          offline
+          offline BEFORE_FINGERPRINT
           d shell getprop ro.build.fingerprint >"$HOME/fp1" || block GUEST_FINGERPRINT_UNAVAILABLE
           sleep 2
           d shell getprop ro.build.fingerprint >"$HOME/fp2" || block GUEST_FINGERPRINT_UNAVAILABLE
-          offline
+          offline AFTER_FINGERPRINT
           python3 -I - "$HOME/fp1" "$HOME/fp2" <<'PYFP' || block GUEST_FINGERPRINT_UNAVAILABLE
           import hashlib,re,sys
           from pathlib import Path
@@ -1047,34 +1095,71 @@ jobs:
               b"OFFLINE_CMD_AIRPLANE_EXIT", b"OFFLINE_CMD_WIFI_EXIT", b"OFFLINE_CMD_DATA_EXIT",
               b"OFFLINE_POLL_AIRPLANE_READ", b"OFFLINE_POLL_AIRPLANE_NOT_ENABLED", b"OFFLINE_POLL_AIRPLANE_UNKNOWN",
               b"OFFLINE_POLL_WIFI_READ", b"OFFLINE_POLL_WIFI_NOT_ZERO", b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE",
-              b"OFFLINE_POLL_WIFI_UNKNOWN", b"OFFLINE_POLL_DEFAULT_READ", b"OFFLINE_POLL_DEFAULT_PRESENT",
+              b"OFFLINE_POLL_WIFI_UNKNOWN", b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
+              b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION", b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN",
+              b"OFFLINE_POLL_DEFAULT_READ", b"OFFLINE_POLL_DEFAULT_PRESENT",
               b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"OFFLINE_POLL_DEADLINE", b"OFFLINE_POLL_UNKNOWN",
               b"GUEST_FINGERPRINT_UNAVAILABLE",
           }
-          LIMIT = 128
+          LIMIT = 192
+          SAMPLE_PHASES = {b"BEFORE_FINGERPRINT", b"AFTER_FINGERPRINT"}
+          SETTINGS = {b"DISABLED", b"ENABLED", b"APM_OVERRIDE", b"APM_DISABLED", b"UNKNOWN", b"READ_FAILED"}
+          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"READ_FAILED"}
+          DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"READ_FAILED"}
           
+          def wifi_sample_reason(setting, runtime, route):
+              if setting in (b"ENABLED", b"APM_OVERRIDE"):
+                  return b"OFFLINE_POLL_WIFI_NOT_ZERO"
+              if setting == b"APM_DISABLED":
+                  return b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE"
+              if setting in (b"UNKNOWN", b"READ_FAILED"):
+                  return {b"UNKNOWN": b"OFFLINE_POLL_WIFI_UNKNOWN", b"READ_FAILED": b"OFFLINE_POLL_WIFI_READ"}[setting]
+              if runtime != b"DISABLED":
+                  return {
+                      b"READ_FAILED": b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"ENABLED": b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
+                      b"ENABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION", b"DISABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION",
+                      b"UNKNOWN": b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN",
+                  }[runtime]
+              return {b"READ_FAILED": b"OFFLINE_POLL_DEFAULT_READ", b"PRESENT": b"OFFLINE_POLL_DEFAULT_PRESENT",
+                      b"UNKNOWN": b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"NONE": None}[route]
+
           def classify(rc, data):
-              unavailable = (False, "EVIDENCE_UNAVAILABLE", None)
+              unavailable = (False, "EVIDENCE_UNAVAILABLE", None, None)
               if rc not in (0, 2) or not data.endswith(b"\n") or len(data) > LIMIT:
                   return unavailable
               rows = data[:-1].split(b"\n")
               if len(rows) == 1 and rc == 2 and rows[0] in PRE_BOOT:
-                  return False, rows[0].decode("ascii"), None
-              if len(rows) != 2 or rows[0] != BOOT:
+                  return False, rows[0].decode("ascii"), None, None
+              if len(rows) not in (2, 3) or rows[0] != BOOT:
                   return unavailable
-              outcome = rows[1]
+              outcome = rows[-1]
               if rc == 2 and outcome in POST_BOOT:
-                  return True, outcome.decode("ascii"), None
-              if rc == 0 and re.fullmatch(rb"[0-9a-f]{64}", outcome):
-                  return True, "NONE", outcome.decode("ascii")
+                  sample = None
+                  needs_sample = outcome.startswith((b"OFFLINE_POLL_WIFI_", b"OFFLINE_POLL_DEFAULT_"))
+                  if needs_sample != (len(rows) == 3):
+                      return unavailable
+                  if needs_sample:
+                      parts = rows[1].split(b":")
+                      if (len(parts) != 5 or parts[0] != b"WIFI_SAMPLE_V1"
+                              or parts[1] not in SAMPLE_PHASES or parts[2] not in SETTINGS
+                              or parts[3] not in RUNTIMES or parts[4] not in DEFAULTS):
+                          return unavailable
+                      if wifi_sample_reason(*parts[2:]) != outcome:
+                          return unavailable
+                      sample = b" ".join(parts[1:]).decode("ascii")
+                  return True, outcome.decode("ascii"), None, sample
+              if len(rows) == 2 and rc == 0 and re.fullmatch(rb"[0-9a-f]{64}", outcome):
+                  return True, "NONE", outcome.decode("ascii"), None
               return unavailable
-          
+
           if __name__ == "__main__":
               w = Path(sys.argv[2])
               with (w / "private/guest.out").open("rb") as stream:
-                  boot, code, fingerprint = classify(int(sys.argv[1]), stream.read(LIMIT + 1))
+                  boot, code, fingerprint, sample = classify(int(sys.argv[1]), stream.read(LIMIT + 1))
               if boot:
                   (w / "guest-boot-observed").write_bytes(BOOT + b"\n")
+              if sample is not None:
+                  (w / "guest-wifi-sample").write_text(sample + "\n", encoding="ascii")
               if code != "NONE":
                   (w / "guest-block").write_text(code + "\n", encoding="ascii")
                   raise SystemExit(2)
@@ -1109,6 +1194,7 @@ jobs:
               OFFLINE_CMD_AIRPLANE_EXIT|OFFLINE_CMD_WIFI_EXIT|OFFLINE_CMD_DATA_EXIT|\
               OFFLINE_POLL_AIRPLANE_READ|OFFLINE_POLL_AIRPLANE_NOT_ENABLED|OFFLINE_POLL_AIRPLANE_UNKNOWN|\
               OFFLINE_POLL_WIFI_READ|OFFLINE_POLL_WIFI_NOT_ZERO|OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE|OFFLINE_POLL_WIFI_UNKNOWN|\
+              OFFLINE_POLL_WIFI_RUNTIME_READ|OFFLINE_POLL_WIFI_RUNTIME_ENABLED|OFFLINE_POLL_WIFI_RUNTIME_TRANSITION|OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN|\
               OFFLINE_POLL_DEFAULT_READ|OFFLINE_POLL_DEFAULT_PRESENT|OFFLINE_POLL_DEFAULT_UNKNOWN|OFFLINE_POLL_DEADLINE|OFFLINE_POLL_UNKNOWN) reason=$candidate ;;
             esac
           fi
@@ -1127,6 +1213,17 @@ jobs:
             if [[ -f "$w/guest-observed" && ! -L "$w/guest-observed" ]]; then fingerprint=$(cat "$w/guest-observed"); fi
             if [[ "$verified" != VERIFIED || "$guest_boot" == NOT_ESTABLISHED || ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then reason=EVIDENCE_UNAVAILABLE; fi
           fi
+          wifi_sample=0
+          if [[ "$verified" == VERIFIED && "$guest_boot" == BOOT_COMPLETE_API35_X86_64_QEMU_USER0 &&
+                -f "$w/guest-wifi-sample" && ! -L "$w/guest-wifi-sample" ]]; then
+            if read -r sample_phase sample_setting sample_runtime sample_default sample_extra <"$w/guest-wifi-sample" &&
+               [[ "$sample_phase" =~ ^(BEFORE_FINGERPRINT|AFTER_FINGERPRINT)$ &&
+                  "$sample_setting" =~ ^(DISABLED|ENABLED|APM_OVERRIDE|APM_DISABLED|UNKNOWN|READ_FAILED)$ &&
+                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED)$ &&
+                  "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED)$ && -z "$sample_extra" ]]; then
+              wifi_sample=1
+            fi
+          fi
           clean=1
           if [[ -f "$w/user-created" ]]; then sudo -n pkill -KILL -u dvprov35 >/dev/null 2>&1 || true; fi
           if [[ -f "$w/kvm-acl" ]]; then sudo -n setfacl -x u:dvprov35 /dev/kvm >/dev/null 2>&1 || clean=0; fi
@@ -1142,6 +1239,9 @@ jobs:
           if [[ "$reason" == NONE ]]; then
             printf 'archive_status=VERIFIED provenance=OBSERVED_ONLY cli=19.0 jdk=17.0.21.1 emulator=37.3.10 platform_tools=37.0.3 image_api=35 image_tag=default image_abi=x86_64 image_revision=2 emulator_sha256=%s platform_tools_sha256=%s image_sha256=%s guest_fingerprint_sha256=%s target_app_sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 android_acceptance=NOT_RUN\n' "$emu" "$pt" "$img" "$fingerprint"
           else
+            if (( wifi_sample == 1 )); then
+              printf 'guest_offline_sample phase=%s wifi_persisted=%s wifi_runtime=%s default_network=%s\n' "$sample_phase" "$sample_setting" "$sample_runtime" "$sample_default"
+            fi
             printf 'archive_status=%s provenance=BLOCKED code=%s guest_boot_identity=%s android_acceptance=NOT_RUN\n' "$verified" "$reason" "$guest_boot"
             exit 2
           fi

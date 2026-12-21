@@ -64,7 +64,8 @@ d() {
     def test_nonzero_adb_exit_does_not_admit_expected_boot_stdout(self):
         for kind, good in (("boot", b"1\n"), ("api", b"35\n"), ("abi", b"x86_64\n"),
                            ("qemu", b"1\n"), ("user", b"0\n"), ("airplane", b"1\n"),
-                           ("wifi", b"0\n"), ("default", b"Active default network: none\n")):
+                           ("wifi", b"0\n"), ("default", b"Active default network: none\n"),
+                           ("wifi_runtime", self.warden_state(b"disabled"))):
             with self.subTest(kind=kind):
                 limit = adb_bytes["LIMITS"][kind]
                 argv = [sys.executable, "-B", "-c",
@@ -170,32 +171,86 @@ observe_adb() {
             with self.subTest(raw=raw):
                 self.assertEqual(decode("default", raw), code)
 
-    def test_poll_reads_adb_exit_even_when_output_looks_good(self):
-        for slot, code in (("airplane", "AIRPLANE"), ("wifi", "WIFI"), ("default", "DEFAULT")):
-            with self.subTest(slot=slot):
-                self.check_probe("1", "0", "OFFLINE_WITNESSED", "OFFLINE_POLL_" + code + "_READ", slot)
+    @staticmethod
+    def warden_state(state):
+        return (b"SettingsStore:\nWifiState 1\nDump of WifiActiveModeWarden\r\n"
+                b"Current wifi mode: SyntheticState\nWi-Fi is " + state + b"\n"
+                b"NumActiveModeManagers: 0\nRAW_PRIVATE_SSID_SENTINEL\n")
 
-    def test_setting_state_codes_are_not_equivalent_to_positive_evidence(self):
-        for air, wifi, code in (
-            ("0", "0", "AIRPLANE_NOT_ENABLED"),
-            ("UNKNOWN", "0", "AIRPLANE_UNKNOWN"),
-            ("1", "3", "WIFI_DISABLED_BY_AIRPLANE"),
-            ("1", "1", "WIFI_NOT_ZERO"),
-            ("1", "2", "WIFI_NOT_ZERO"),
-            ("1", "UNKNOWN", "WIFI_UNKNOWN"),
+    def test_exact_warden_section_distinguishes_enabled_and_both_transitions(self):
+        decode = adb_bytes["classify"]
+        for state, expected in ((b"disabled", "DISABLED"), (b"enabled", "ENABLED"),
+                                (b"enabling", "ENABLING"), (b"disabling", "DISABLING"),
+                                (b"unknown state", "UNKNOWN"), (b"[invalid state]", "UNKNOWN")):
+            with self.subTest(state=state):
+                self.assertEqual(decode("wifi_runtime", self.warden_state(state)), expected)
+        for malformed in (
+            b"Wifi is disabled\nWifi scanning is always available\n",  # cmd wifi status substitute
+            b"Wi-Fi is disabled\n",
+            b"Permission Denial: can't dump WifiService\n",
+            self.warden_state(b"disa\rbled"),
+            self.warden_state(b"dis\x00abled"),
+            self.warden_state(b"disabled") + b"Wi-Fi is enabled\n",
+            self.warden_state(b"disabled").replace(b"Dump of WifiActiveModeWarden", b"Dump of ActiveModeWarden"),
+            self.warden_state(b"disabled").replace(b"Current wifi mode: SyntheticState", b"Missing mode"),
+            self.warden_state(b"disabled").replace(b"Wi-Fi is disabled", b"Wi-Fi is disabled "),
+            self.warden_state(b"disabled") + self.warden_state(b"disabled"),
         ):
-            with self.subTest(air=air, wifi=wifi):
-                self.check_probe(air, wifi, "OFFLINE_WITNESSED", "OFFLINE_POLL_" + code)
-        for state in ("OFFLINE_WITNESSED", "OFFLINE_POLL_DEFAULT_PRESENT", "OFFLINE_POLL_DEFAULT_UNKNOWN"):
-            self.check_probe("1", "0", state, state)
+            with self.subTest(malformed=malformed[:50]):
+                self.assertEqual(decode("wifi_runtime", malformed), "UNKNOWN")
 
-    def check_probe(self, air, wifi, default, expected, fail="none"):
+    def test_poll_reads_adb_exit_even_when_output_looks_good(self):
+        for slot, expected in (
+            ("airplane", "OFFLINE_POLL_AIRPLANE_READ NOT_READ NOT_READ NOT_READ"),
+            ("wifi", "OFFLINE_POLL_WIFI_READ READ_FAILED DISABLED NONE"),
+            ("runtime", "OFFLINE_POLL_WIFI_RUNTIME_READ DISABLED READ_FAILED NONE"),
+            ("default", "OFFLINE_POLL_DEFAULT_READ DISABLED DISABLED READ_FAILED"),
+        ):
+            with self.subTest(slot=slot):
+                self.check_probe("1", "0", "DISABLED", "OFFLINE_WITNESSED", expected, slot)
+
+    def test_settings_runtime_and_default_are_independent_and_nonzero_never_passes(self):
+        for air, wifi, runtime, default, expected in (
+            ("0", "0", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_AIRPLANE_NOT_ENABLED NOT_READ NOT_READ NOT_READ"),
+            ("UNKNOWN", "0", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_AIRPLANE_UNKNOWN NOT_READ NOT_READ NOT_READ"),
+            ("1", "1", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_NOT_ZERO ENABLED DISABLED NONE"),
+            ("1", "1", "ENABLED", "OFFLINE_POLL_DEFAULT_PRESENT",
+             "OFFLINE_POLL_WIFI_NOT_ZERO ENABLED ENABLED PRESENT"),
+            ("1", "2", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_NOT_ZERO APM_OVERRIDE DISABLED NONE"),
+            ("1", "3", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE APM_DISABLED DISABLED NONE"),
+            ("1", "UNKNOWN", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_UNKNOWN UNKNOWN DISABLED NONE"),
+            ("1", "0", "ENABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_RUNTIME_ENABLED DISABLED ENABLED NONE"),
+            ("1", "0", "ENABLING", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_RUNTIME_TRANSITION DISABLED ENABLING NONE"),
+            ("1", "0", "DISABLING", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_RUNTIME_TRANSITION DISABLED DISABLING NONE"),
+            ("1", "0", "UNKNOWN", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN DISABLED UNKNOWN NONE"),
+            ("1", "0", "DISABLED", "OFFLINE_POLL_DEFAULT_PRESENT",
+             "OFFLINE_POLL_DEFAULT_PRESENT DISABLED DISABLED PRESENT"),
+            ("1", "0", "DISABLED", "OFFLINE_POLL_DEFAULT_UNKNOWN",
+             "OFFLINE_POLL_DEFAULT_UNKNOWN DISABLED DISABLED UNKNOWN"),
+            ("1", "0", "DISABLED", "OFFLINE_WITNESSED",
+             "OFFLINE_WITNESSED DISABLED DISABLED NONE"),
+        ):
+            with self.subTest(air=air, wifi=wifi, runtime=runtime, default=default):
+                self.check_probe(air, wifi, runtime, default, expected)
+
+    def check_probe(self, air, wifi, runtime, default, expected, fail="none"):
         stub = r'''
 poll_d() {
   shift
   case "$*" in
     "airplane shell settings get global airplane_mode_on") stage=airplane; value=$air ;;
     "wifi shell settings get global wifi_on") stage=wifi; value=$wifi ;;
+    "wifi_runtime shell dumpsys wifi") stage=runtime; value=$fixture_runtime ;;
     "default shell dumpsys connectivity") stage=default; value=$net ;;
     *) return 95 ;;
   esac
@@ -204,8 +259,8 @@ poll_d() {
 }
 '''
         result = run_guest(
-            stub, 'air=$1; wifi=$2; net=$3; fail=$4; offline_probe "$((SECONDS + 45))"',
-            air, wifi, default, fail,
+            stub, 'air=$1; wifi=$2; fixture_runtime=$3; net=$4; fail=$5; offline_probe "$((SECONDS + 45))"',
+            air, wifi, runtime, default, fail,
         )
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (0, expected + "\n", ""))
@@ -223,23 +278,46 @@ SECONDS=50
 
     def test_poller_expires_with_specific_last_state_not_success(self):
         stub = r'''
-offline_probe() { echo OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE; }
+offline_probe() { echo 'OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE APM_DISABLED DISABLED NONE'; }
 sleep() { SECONDS=$deadline; }
 '''
-        result = run_guest(stub, "offline")
+        result = run_guest(stub, "offline BEFORE_FINGERPRINT")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, "OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE\n", ""))
+                         (2, "WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:APM_DISABLED:DISABLED:NONE\n"
+                             "OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE\n", ""))
+        self.assertEqual(classify(result.returncode, b"AVD_BOOT_IDENTITY_OBSERVED\n" + result.stdout.encode()),
+                         (True, "OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE", None,
+                          "BEFORE_FINGERPRINT APM_DISABLED DISABLED NONE"))
+
+    def test_wifi_sample_is_bounded_coherent_and_not_success_evidence(self):
+        marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
+        unknown = (False, "EVIDENCE_UNAVAILABLE", None, None)
+        code = b"OFFLINE_POLL_WIFI_NOT_ZERO\n"
+        for phase in (b"BEFORE_FINGERPRINT", b"AFTER_FINGERPRINT"):
+            for setting, runtime, route in ((b"ENABLED", b"DISABLED", b"NONE"),
+                                            (b"APM_OVERRIDE", b"ENABLED", b"PRESENT")):
+                row = b"WIFI_SAMPLE_V1:" + b":".join((phase, setting, runtime, route)) + b"\n"
+                self.assertEqual(classify(2, marker + row + code),
+                                 (True, code[:-1].decode(), None,
+                                  b" ".join((phase, setting, runtime, route)).decode()))
+                self.assertEqual(classify(0, marker + row + b"a" * 64 + b"\n"), unknown)
+                self.assertEqual(classify(2, marker + row + row + code), unknown)
+                self.assertEqual(classify(2, marker + row + b"OFFLINE_POLL_DEFAULT_READ\n"), unknown)
+        for row in (b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:PRIVATE_SSID:ENABLED:PRESENT\n",
+                    b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:DISABLED:NONE\n",
+                    b"WIFI_SAMPLE_V1:NOT_A_PHASE:ENABLED:DISABLED:NONE\n"):
+            self.assertEqual(classify(2, marker + row + code), unknown)
 
     def test_receipt_requires_strict_shape_and_exit_status_for_boot_and_fingerprint(self):
         marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
         digest = b"a" * 64
-        unknown = (False, "EVIDENCE_UNAVAILABLE", None)
+        unknown = (False, "EVIDENCE_UNAVAILABLE", None, None)
         for exit_code, payload, expected in (
-            (2, b"AVD_BOOT_OR_IDENTITY\n", (False, "AVD_BOOT_OR_IDENTITY", None)),
-            (2, marker + b"OFFLINE_CMD_WIFI_EXIT\n", (True, "OFFLINE_CMD_WIFI_EXIT", None)),
-            (2, marker + b"OFFLINE_POLL_DEFAULT_UNKNOWN\n", (True, "OFFLINE_POLL_DEFAULT_UNKNOWN", None)),
-            (2, marker + b"GUEST_FINGERPRINT_UNAVAILABLE\n", (True, "GUEST_FINGERPRINT_UNAVAILABLE", None)),
-            (0, marker + digest + b"\n", (True, "NONE", digest.decode())),
+            (2, b"AVD_BOOT_OR_IDENTITY\n", (False, "AVD_BOOT_OR_IDENTITY", None, None)),
+            (2, marker + b"OFFLINE_CMD_WIFI_EXIT\n", (True, "OFFLINE_CMD_WIFI_EXIT", None, None)),
+            (2, marker + b"OFFLINE_POLL_DEFAULT_UNKNOWN\n", unknown),
+            (2, marker + b"GUEST_FINGERPRINT_UNAVAILABLE\n", (True, "GUEST_FINGERPRINT_UNAVAILABLE", None, None)),
+            (0, marker + digest + b"\n", (True, "NONE", digest.decode(), None)),
             (0, digest + b"\n", unknown),
             (0, marker + b"OFFLINE_CMD_WIFI_EXIT\n", unknown),
             (2, marker + digest + b"\n", unknown),
