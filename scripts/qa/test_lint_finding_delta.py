@@ -42,6 +42,35 @@ class LintDeltaTests(unittest.TestCase):
         b = issue(NOW + "/" + SAMPLE, message="At " + NOW + "/" + SAMPLE)
         self.assertEqual(self.group(report(a), report(b))["retained"], 1)
 
+    def test_external_path_substrings_do_not_hide_added_and_removed_duplicates(self):
+        for template in ('Path /outside{root}/{path}',
+                         'Path "/outside with spaces {root}/{path}"',
+                         'Path /outside with spaces {root}/{path}'):
+            with self.subTest(template=template):
+                def finding(root):
+                    return issue(message=template.format(root=root, path=SAMPLE))
+                a, b = finding(BASE), finding(NOW)
+                pub, _ = compare(report(a, a), report(b, b))
+                x = pub["groups"]["Warning"]
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (2, 2, 0))
+                self.assertEqual(pub["state"], "REVIEW_REQUIRED")
+
+    def test_literal_checkout_marker_does_not_equal_a_checkout_path(self):
+        a = issue(message=f"At {BASE}/{SAMPLE}")
+        b = issue(message=f"At <checkout>/{SAMPLE}")
+        pub, _ = compare(report(a), report(b))
+        x = pub["groups"]["Warning"]
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+        self.assertEqual(pub["state"], "REVIEW_REQUIRED")
+
+    def test_quoted_checkout_paths_match_after_move_without_touching_other_paths(self):
+        def finding(root):
+            return issue(root + "/" + SAMPLE,
+                         message=f'At "{root}/{SAMPLE}" from "/outside/private.kt"; then "{root}/{OTHER}"')
+        a, b = finding(BASE), finding(NOW)
+        x = self.group(report(a, a), report(b, b))
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (0, 0, 2))
+
     def test_windows_roots_supported_without_casefolding_repo_path(self):
         a = report(issue(r"C:\base\app\src\main\java\Q.kt"))
         b = report(issue(r"c:\now\app\src\main\java\Q.kt"))
@@ -160,6 +189,22 @@ class LintDeltaTests(unittest.TestCase):
             self.skipTest("system temp root is private on this host")
         with self.assertRaisesRegex(m.Rejected, "^PRIVATE_DESTINATION$"):
             m.write_private("/tmp/dalveter-never-created.json", {"sensitive": "never written"})
+
+    def test_private_output_is_mode_0600_under_owner_bit_umask(self):
+        import os
+        from pathlib import Path
+        import stat
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as temporary:
+            destination = Path(temporary) / "delta.json"
+            original = os.umask(0o200)
+            try:
+                m.write_private(destination, {"fixture": True})
+            finally:
+                os.umask(original)
+            self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(destination.read_bytes()), {"fixture": True})
 
     def test_bad_analyzer_schema_or_unsafe_xml_rejected(self):
         bad = (

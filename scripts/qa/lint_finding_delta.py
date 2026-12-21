@@ -17,6 +17,14 @@ MAX_PATH = 1024
 HEADER = {"format": "6", "by": "lint 8.7.3"}
 SEVERITIES = ("Fatal", "Error", "Warning", "Information")
 DIGEST = re.compile(r"[a-f0-9]{64}")
+MESSAGE_CANDIDATE = re.compile(
+    r"""(?P<quote>(?<![\w\\])['"\x60])|(?<![^\s([{=<])"""
+    r"(?=[A-Za-z][\w+.-]*://|[A-Za-z]:[\\/]|[\w.-]*[\\/])"
+)
+QUOTED_VALUE = {
+    quote: re.compile(r"(?s)(?:[^" + quote + r"\\]|\\.)*" + quote)
+    for quote in ("'", '"', chr(96))
+}
 
 
 class Rejected(ValueError):
@@ -56,16 +64,39 @@ def repo_path(value, root):
     return relative if relative else None
 
 
-def message_key(message, root):
-    # Recognize genuine checkout prefixes; do not strip arbitrary third-party paths,
-    # redact words, collapse whitespace, or make raw messages part of an output.
-    variants = {root, root.replace("/", "\\")}
+def checkout_prefixes(root):
+    prefixes = {root + "/", root.replace("/", "\\") + "\\"}
     if re.match(r"^[a-z]:", root):
-        variants.update(prefix[0].upper() + prefix[1:] for prefix in tuple(variants))
-    for prefix in sorted(variants):
-        slash = "\\" if "\\" in prefix else "/"
-        message = message.replace(prefix + slash, "<checkout>/")
-    return message
+        prefixes.update(p[0].upper() + p[1:] for p in tuple(prefixes))
+    return tuple(sorted(prefixes))
+
+
+def message_key(message, prefixes):
+    # A canonical checkout token is not representable by any literal message.
+    # Treat a quoted value as one unit. Beyond the first unquoted path, spaces
+    # could belong to that same path: leave the rest literal rather than guess.
+    parts, literal_start, search_start = [], 0, 0
+    while candidate := MESSAGE_CANDIDATE.search(message, search_start):
+        quote = candidate["quote"]
+        path_start = candidate.end()
+        if quote:
+            quoted = QUOTED_VALUE[quote].match(message, path_start)
+            if quoted is None:
+                break
+            path_limit = quoted.end() - 1
+            search_start = quoted.end()
+        else:
+            path_limit = len(message)
+        for prefix in prefixes:
+            if message.startswith(prefix, path_start, path_limit):
+                parts.append(("literal", message[literal_start:path_start]))
+                parts.append(("checkout", ""))
+                literal_start = path_start + len(prefix)
+                break
+        if not quote:
+            break
+    parts.append(("literal", message[literal_start:]))
+    return tuple(parts)
 
 
 def location_number(value):
@@ -106,6 +137,7 @@ def read_report(raw, root, expected):
     need(document.tag == "issues" and document.attrib == HEADER, "REPORT_HEADER")
     need(not (document.text or "").strip() and len(document) <= MAX_FINDINGS, "REPORT_SCHEMA")
     findings, unresolved = defaultdict(list), []
+    prefixes = checkout_prefixes(root)
     for ordinal, issue in enumerate(document, 1):
         need(issue.tag == "issue" and not (issue.text or "").strip() and
              not (issue.tail or "").strip() and len(issue) <= MAX_LOCATIONS, "ISSUE_SCHEMA")
@@ -130,7 +162,7 @@ def read_report(raw, root, expected):
         if comparable:
             # Lint's first location is primary; only additional locations are reordered.
             key = (severity, iid, tuple(locations[:1] + sorted(locations[1:])),
-                   message_key(message, root))
+                   message_key(message, prefixes))
             findings[key].append(ordinal)
         else:
             unresolved.append({"severity": severity, "id": iid, "ordinal": ordinal})
@@ -204,6 +236,7 @@ def write_private(path, delta):
         new = os.open(name, flags, 0o600, dir_fd=directory)
         try:
             with os.fdopen(new, "w", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), 0o600)
                 json.dump(delta, stream, sort_keys=True, ensure_ascii=True)
                 stream.write("\n")
         except Exception:

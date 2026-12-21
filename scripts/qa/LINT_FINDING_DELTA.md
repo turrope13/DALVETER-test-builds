@@ -14,10 +14,12 @@ totals or different raw XML digests do not show whether findings changed.
 - One finding is severity, rule ID, primary location, a sorted multiset of
   secondary locations, and its message. Locations identify normalized
   repository-relative path, line and column. Only the exact declared
-  checkout prefix is stripped; declared checkout prefixes in message paths
-  are replaced for equality in memory. Message bodies, location descriptions
-  and absolute paths are never serialized. Line moves and rewritten wording
-  conservatively become a new/removed pair, not automatic acceptance.
+  checkout prefix is stripped. For message equality, a distinct in-memory token
+  marks that prefix only at the start of a quoted path or at the first unquoted
+  path boundary. An ambiguous unquoted path tail and literal message text are
+  preserved; no substring of a foreign path is treated as the checkout. Message
+  bodies, location descriptions and absolute paths are never serialized. Line
+  moves and rewritten wording conservatively become a new/removed pair.
 - A repeated identical finding counts repeatedly. The parser normalizes the
   analyzer's Information/Informational spelling only. No findings are ignored
   based on ID, severity, path, generated code, or a previous waiver. Missing,
@@ -50,8 +52,9 @@ On a trusted Linux host, verify the run receipts before invoking:
       --private-output "$OWNER_ONLY_DIR/lint-delta.json"
 
 The optional private output requires an existing owner-owned mode-0700 final
-directory and atomically claims a new mode-0600 path without following the
-final symlink or overwriting another file. Keep originals and the separately
+directory and atomically claims a new path without following a symlink at the
+file or immediate parent or overwriting another file. The open file is chmod
+0600 before writing, regardless of umask. Keep originals and the separately
 recorded exact app SHAs/trees and receipts in an owner-only restricted location.
 Keep any copy encrypted under the owner's established storage controls; limit
 access to named reviewers, and delete or expire it after the review window.
