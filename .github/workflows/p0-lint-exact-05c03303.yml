@@ -2,7 +2,7 @@
 name: DALVETER exact offline Android Lint
 on:
   push:
-    branches: [p0-lint-exact-05c03303-20261221-d]
+    branches: [p0-lint-exact-05c03303-20261221-e]
 permissions: {}
 concurrency:
   group: dalveter-lint-05c03303-single
@@ -13,14 +13,15 @@ jobs:
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
-      github.event.repository.private == false &&
-      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-d' &&
-      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-d' &&
-      github.event.created == true &&
-      github.event.deleted == false &&
-      github.event.forced == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-e' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-e' &&
+      toJSON(github.event.created) == 'true' &&
+      toJSON(github.event.deleted) == 'false' &&
+      toJSON(github.event.forced) == 'false' &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha &&
+      github.workflow_sha == github.sha &&
       github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 55

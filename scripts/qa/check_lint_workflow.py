@@ -7,7 +7,7 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-d"
+BRANCH="p0-lint-exact-05c03303-20261221-e"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
 PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py","lint_warm_trace.py")
 
@@ -18,9 +18,10 @@ def validate(text,files):
     job=d['jobs']['lint']; steps=job['steps']
     assert job['runs-on']=='ubuntu-24.04' and job['timeout-minutes']=='55'
     assert job['if'].count("refs/heads/"+BRANCH)==2
-    for s in ("event_name == 'push'", "repository_id == '1503109573'", "repository.private == false",
-              "event.created == true", "event.deleted == false", "event.forced == false",
-              "event.before == '"+"0"*40+"'", "event.after == github.sha", "run_attempt == '1'"):
+    for s in ("event_name == 'push'", "repository_id == '1503109573'", "toJSON(github.event.repository.private) == 'false'",
+              "toJSON(github.event.created) == 'true'", "toJSON(github.event.deleted) == 'false'",
+              "toJSON(github.event.forced) == 'false'",
+              "event.before == '"+"0"*40+"'", "event.after == github.sha", "workflow_sha == github.sha", "run_attempt == '1'"):
         assert s in job['if']
     assert tuple(s['id'] for s in steps)==EXPECTED
     assert all(s['shell']=='bash' and 'uses' not in s and len(s['run'])<=21000 for s in steps)
