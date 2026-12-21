@@ -246,11 +246,103 @@ def selected_pair(baseline, current):
         print("DECLARED_SELECTION_INCOMPLETE")
 
 
+WORKER_SCHEMA = "agp-8.7.3-lint-engine-inputs-v1"
+WORKER_LIMIT = 512 * 1024
+WORKER_TASKS = {":app:lintAnalyzeDebug", ":app:lintAnalyzeDebugAndroidTest",
+                ":app:lintAnalyzeDebugUnitTest", ":app:lintReportDebug"}
+ENGINE_OBSERVED = "ENGINE_ORDERED_INPUTS_OBSERVED"
+ENGINE_INCOMPLETE = "ENGINE_ORDERED_INPUTS_INCOMPLETE"
+
+
+def worker_shape(raw):
+    need(raw.endswith(b"\n") and b"\n" not in raw[:-1])
+
+    def unique(pairs):
+        values = dict(pairs)
+        need(len(values) == len(pairs))
+        return values
+
+    def token(value):
+        return type(value) is str and re.fullmatch(r"[A-Za-z0-9_.+:-]{1,256}", value) is not None
+
+    def digest(value):
+        return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+    def module(value):
+        return type(value) is list and len(value) == 3 and all(token(x) for x in value)
+
+    document = json.loads(raw, object_pairs_hook=unique)
+    need(type(document) is dict and document.get("schema") == WORKER_SCHEMA)
+    if document.get("status") == ENGINE_INCOMPLETE:
+        need(set(document) == {"schema", "status"})
+        return None
+    need(document.get("status") == ENGINE_OBSERVED and set(document) == {"schema", "status", "tasks"})
+    tasks = document["tasks"]
+    need(type(tasks) is dict and set(tasks) == WORKER_TASKS)
+    for task in tasks.values():
+        need(type(task) is dict and set(task) == {"agp_code", "version", "in_process", "heap", "classpath"})
+        code, heap, vector = task["agp_code"], task["heap"], task["classpath"]
+        need(type(code) is dict and set(code) == {"origin", "sha256"} and
+             code["origin"] in ("raw", "instrumented") and digest(code["sha256"]))
+        if code["origin"] == "raw":
+            need(code["sha256"] == "abb4f9e92c9838bd9989ba05968ec892189e16e23f42adba2e063843da04070d")
+        need(task["version"] == "31.7.3" and type(task["in_process"]) is bool and
+             (heap is None or (type(heap) is str and re.fullmatch(r"[1-9][0-9]{0,8}[kKmMgG]?", heap))))
+        need(type(vector) is list and 0 < len(vector) <= 256)
+        seen = set()
+        root = 0
+        for item in vector:
+            need(type(item) is dict and set(item) == {"module", "artifact", "sha256", "variant_owner", "variant_attrs"})
+            need(module(item["module"]) and module(item["variant_owner"]) and
+                 token(item["artifact"]) and digest(item["sha256"]))
+            attrs = item["variant_attrs"]
+            need(type(attrs) is dict and len(attrs) <= 64)
+            for name, binding in attrs.items():
+                need(token(name) and type(binding) is list and len(binding) == 2 and token(binding[0]))
+                value = binding[1]
+                need(type(value) is list and len(value) == 2 and
+                     ((value[0] == "primitive" and type(value[1]) in (bool, int)) or
+                      (value[0] in ("named", "enum", "string") and token(value[1]))))
+            key = tuple(item["module"] + [item["artifact"]])
+            need(key not in seen)
+            seen.add(key)
+            root += item["module"] == ["com.android.tools.lint", "lint-gradle", "31.7.3"]
+        need(root == 1)
+    first = tasks[min(tasks)]
+    need(all(task == first for task in tasks.values()))
+    return tasks
+
+
+def worker_copy(path, started, ended):
+    missing = (json.dumps({"schema": WORKER_SCHEMA, "status": ENGINE_INCOMPLETE}) + "\n").encode()
+    try:
+        p = Path(path)
+        need(p.is_absolute() and p.parent.resolve(strict=True) == p.parent)
+        raw, st = checked_file(p, WORKER_LIMIT)
+        need(stat.S_IMODE(st.st_mode) == 0o600 and 0 < int(started) <= st.st_mtime_ns <= int(ended))
+        worker_shape(raw)
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        raw = missing
+    # Called only into a fresh mode-0600 file in the runner-owned vault.
+    sys.stdout.buffer.write(raw)
+
+
+def worker_pair(baseline, current):
+    a, _ = checked_file(baseline, WORKER_LIMIT)
+    b, _ = checked_file(current, WORKER_LIMIT)
+    x, y = worker_shape(a), worker_shape(b)
+    if x is None or y is None:
+        print("ENGINE_ORDERED_INCOMPLETE")
+    else:
+        print("ENGINE_ORDERED_EQUAL" if x == y else "ENGINE_ORDERED_DIFFERENT")
+
+
 def main():
     op, *args = sys.argv[1:]
     operations = {"absent": (1, absent), "copy": (3, read_report), "attest": (3, attest),
                   "cache": (1, cache_manifest), "budget": (3, budget), "safe-compare": (2, compare_args),
-                  "selected-copy": (3, selected_copy), "selected-pair": (2, selected_pair)}
+                  "selected-copy": (3, selected_copy), "selected-pair": (2, selected_pair),
+                  "worker-copy": (3, worker_copy), "worker-pair": (2, worker_pair)}
     size, f = operations[op]
     need(len(args) == size)
     f(*args)

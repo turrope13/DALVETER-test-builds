@@ -2,7 +2,7 @@
 name: DALVETER held exact paired offline debug Lint
 on:
   push:
-    branches: [p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1]
+    branches: [p0-lint-pair-a28df30-050aa607-20261221-worker-held1]
 permissions: {}
 concurrency:
   group: dalveter-lint-pair-a28df30-050aa607-20261221-held1
@@ -16,8 +16,8 @@ jobs:
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1' &&
-      github.event.ref == 'refs/heads/p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1' &&
+      github.ref == 'refs/heads/p0-lint-pair-a28df30-050aa607-20261221-worker-held1' &&
+      github.event.ref == 'refs/heads/p0-lint-pair-a28df30-050aa607-20261221-worker-held1' &&
       github.event.created == true &&
       toJSON(github.event.created) == 'true' &&
       github.event.deleted == false &&
@@ -30,7 +30,7 @@ jobs:
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-lint-pair-a28df30-050aa607-held.yml@refs/heads/p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-lint-pair-a28df30-050aa607-held.yml@refs/heads/p0-lint-pair-a28df30-050aa607-20261221-worker-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -47,8 +47,8 @@ jobs:
           [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux &&
              "${RUNNER_ARCH:-}" == X64 && "${RUNNER_DEBUG:-0}" != 1 ]]
           [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
-          approved_ref='refs/heads/p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-lint-pair-a28df30-050aa607-held.yml@refs/heads/p0-lint-pair-a28df30-050aa607-20261221-selected-compact-held1'
+          approved_ref='refs/heads/p0-lint-pair-a28df30-050aa607-20261221-worker-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-lint-pair-a28df30-050aa607-held.yml@refs/heads/p0-lint-pair-a28df30-050aa607-20261221-worker-held1'
           [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
           [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
@@ -89,7 +89,7 @@ jobs:
             git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 \
             https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/private/controller-fetch.log" 2>&1
           [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
-          for script in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py lint_warm_trace.py lint_warm_bridge.py lint_finding_delta.py run_lint_pair.sh lint_pair_receipt.py lint-selected-graph.init.gradle; do
+          for script in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py lint_warm_trace.py lint_warm_bridge.py lint_finding_delta.py run_lint_pair.sh lint_pair_receipt.py lint-selected-graph.init.gradle lint-worker-classpath.init.gradle; do
             git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
           done
           cd "$w"
@@ -100,12 +100,13 @@ jobs:
           91678315673feb75df0e7df8202af35881c22a5bdc28645806e586f74f9ad308  lint_warm_trace.py
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
           b8215ff7332ebaf1977d0f00689f0e6ba434a4fbe256da58183e5b6e91e6a43a  lint_finding_delta.py
-          310661929338c8a683bbaf16660a93ef23563979fbb12b0f4782488b75582b6a  run_lint_pair.sh
-          057d7e3d5034fb255164befe281cc835cb4de988c9b8956a68a38f168da6255f  lint_pair_receipt.py
+          11f5622bea582a35bfb8b9515ef4ebe621337be8c6b31037d7d50e39317d1fe1  run_lint_pair.sh
+          f8f85587a76dd2e0d8cdd5acf6f762a89fecddc673b0054d0c49495aa3150900  lint_pair_receipt.py
           e2fda4c52d1de07786363469d5211c88fa415040d05e0dc34e5a517125b19c8c  lint-selected-graph.init.gradle
+          b15f7ad42c1097576d1885353841a96d04a4aa3f52caaa8d8caa6ea845d7a11d  lint-worker-classpath.init.gradle
           PINNED
           sha256sum --check --status "$w/private/controllers.lock"
-          chmod 644 "$w/lint-graph.init.gradle" "$w/lint_warm_bridge.py" "$w/lint-selected-graph.init.gradle"
+          chmod 644 "$w/lint-graph.init.gradle" "$w/lint_warm_bridge.py" "$w/lint-selected-graph.init.gradle" "$w/lint-worker-classpath.init.gradle"
           # No Actions credentials, runner SDK variables, or inherited caches enter either Gradle arm.
           env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C.UTF-8 /bin/bash "$w/run_lint_pair.sh" \
             "$JAVA_HOME_17_X64" "$ANDROID_HOME" 2>"$w/private/controller.err"

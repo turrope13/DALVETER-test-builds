@@ -208,7 +208,9 @@ run_arm() {
     integrity
     inputs
     sudo -n "${py[@]}" absent "$src"
-    sudo -n "${worker[@]}" /bin/sh -eu -c 'test ! -e "$1"; test ! -L "$1"' sh "$area/selected.json"
+    sudo -n "${worker[@]}" /bin/sh -eu -c '
+        for p; do test ! -e "$p"; test ! -L "$p"; done
+    ' sh "$area/selected.json" "$area/engine-inputs.json"
     sudo -n "${py[@]}" cache "$cache" >"$shadow.cache-before"
     if [[ "$arm" == current ]]; then cmp -s "$vault/baseline.cache-before" "$shadow.cache-before"; fi
 
@@ -230,8 +232,9 @@ run_arm() {
         umask 077
         printf "%s\n" DV_TZ03_LOOPBACK_ONLY
         exec "$@"
-      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "DV_TZ03_SELECTED_PATH=$area/selected.json" "$w/gradle-8.9/bin/gradle" \
-      --offline "${args[@]}" -I "$w/lint-selected-graph.init.gradle" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
+      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "DV_TZ03_SELECTED_PATH=$area/selected.json" "DV_TZ03_WORKER_PATH=$area/engine-inputs.json" \
+      "$w/gradle-8.9/bin/gradle" --offline "${args[@]}" -I "$w/lint-selected-graph.init.gradle" \
+      -I "$w/lint-worker-classpath.init.gradle" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
     ended=$(/usr/bin/python3 -I -c 'import time;print(time.time_ns())')
     waitlint=$((SECONDS-tick))
     stage_seconds=$waitlint
@@ -250,6 +253,7 @@ run_arm() {
     [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
     printf '%s\n' "$digest" >"$shadow.sha256"
     (set -o noclobber; sudo -n "${py[@]}" selected-copy "$area/selected.json" "$started" "$ended" >"$shadow.selected")
+    (set -o noclobber; sudo -n "${py[@]}" worker-copy "$area/engine-inputs.json" "$started" "$ended" >"$shadow.engine")
     case "$arm" in
       baseline) printf -v arm_base 'tz03_arm=baseline sha=%s tree=%s warm_seconds=%d offline_seconds=%d gradle_exit=%d report_sha256=%s' "$source" "$tree" "$waitwarm" "$waitlint" "$rc" "$digest" ;;
       current) printf -v arm_current 'tz03_arm=current sha=%s tree=%s warm_seconds=%d offline_seconds=%d gradle_exit=%d report_sha256=%s' "$source" "$tree" "$waitwarm" "$waitlint" "$rc" "$digest" ;;
@@ -271,7 +275,11 @@ case "$selection" in
     DECLARED_SELECTION_EQUAL|DECLARED_SELECTION_DIFFERENT|DECLARED_SELECTION_INCOMPLETE) ;;
     *) exit 2 ;;
 esac
-# This does not account for all detached/transformed AGP Lint worker inputs.
-# Matching declared configurations and the artifact inventory do not prove complete parity.
-printf -v result 'tz03_lint=BLOCKED coverage=PARTIAL_PUBLIC_VARIANT_CONFIGURATIONS selected=%s inventory=EXACT_MATCH comparator=NOT_RUN' "$selection"
+engine=$("${py[@]}" worker-pair "$vault/baseline.engine" "$vault/current.engine")
+case "$engine" in
+    ENGINE_ORDERED_EQUAL|ENGINE_ORDERED_DIFFERENT|ENGINE_ORDERED_INCOMPLETE) ;;
+    *) exit 2 ;;
+esac
+# The engine input vector does not attest AGP's transformed analysis-model views.
+printf -v result 'tz03_lint=BLOCKED coverage=PARTIAL_PUBLIC_VARIANT_CONFIGURATIONS selected=%s worker=%s inventory=EXACT_MATCH comparator=NOT_RUN' "$selection" "$engine"
 exit 2
