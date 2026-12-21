@@ -1,11 +1,17 @@
-name: P0 isolated weather favorite and late GPS JVM evidence
+name: P0 isolated weather stopped activity retry boundary
 on:
   push:
-    branches: [p0-weather-gps-due-f6ca2907-20261221-06a]
+    branches: [p0-weather-foreground-45840cf6-20261221-a]
 permissions: {}
 jobs:
   map:
-    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.run_attempt == 1
+    if: >-
+      github.repository_id == '1503109573' && github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.event.repository.private == false && github.event_name == 'push' &&
+      github.ref == 'refs/heads/p0-weather-foreground-45840cf6-20261221-a' &&
+      github.event.created == true && github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.workflow_sha == github.sha && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -23,8 +29,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
-          tree=04b7ec6abd274f255cde609cfed2083b8db3b7b9
+          sha=45840cf6eaa222f0a5fe6b6df4a0910e397c6751
+          tree=0cdcef2ea01483eff656b5076e0c88da24312294
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +74,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
+          sha=45840cf6eaa222f0a5fe6b6df4a0910e397c6751
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +239,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'f6ca2907a1f42ec405a418889d90ab0a8939387d:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '45840cf6eaa222f0a5fe6b6df4a0910e397c6751:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +291,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,7 +320,7 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute one fixed delayed-GPS weather case, offline
+      - name: Execute one original foreground retry weather case, offline
         id: test
         shell: bash
         run: |
@@ -323,7 +329,7 @@ jobs:
           [[ ! -e "$j" && ! -L "$j" ]]
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -561,47 +567,43 @@ jobs:
           import hashlib, json, os, pathlib, re, stat, sys, xml.etree.ElementTree as ET
           from collections import Counter
           
-          SUITE = "ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest"
-          METHOD = "lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast"
+          SUITE = "ru.dikora.app.ui.WeatherGpsForegroundUiTest"
+          METHOD = "stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry"
           SUITES = {SUITE: [METHOD]}
 
-          WITNESS_TYPE = "ru.dikora.app.ui.WeatherGpsMilestoneFailure"
-          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_GPS_V1:"
+          WITNESS_TYPE = "ru.dikora.app.ui.WeatherGpsForegroundFailure"
+          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_FOREGROUND_V1:"
           WITNESS_PAIRS = [
               "ACTIVITY:START",
-              "GPS_SETUP:ACTIVITY",
+              "GPS_MANAGER:ACTIVITY",
+              "GPS_SETUP:GPS_MANAGER",
               "REPOSITORY:GPS_SETUP",
-              "CONTENT:REPOSITORY",
-              "PREVIOUS_CACHE:CONTENT",
-              "REQUEST_CLICK:PREVIOUS_CACHE",
-              "LISTENER_READY:REQUEST_CLICK",
-              "MENU_OPEN:LISTENER_READY",
-              "MENU_B_PRESENT:MENU_OPEN",
-              "MENU_B_CLICK:MENU_B_PRESENT",
-              "PRE_B_CACHE:MENU_B_CLICK",
-              "PRE_A_CACHE_ABSENT:PRE_B_CACHE",
-              "PRE_B_ROW:PRE_A_CACHE_ABSENT",
-              "PRE_B_FAVORITE:PRE_B_ROW",
-              "PRE_B_RECENCY:PRE_B_FAVORITE",
-              "PRE_LOCATION_COUNT:PRE_B_RECENCY",
-              "PRE_FIX_STARTED:PRE_LOCATION_COUNT",
-              "PRE_LISTENER_COUNT:PRE_FIX_STARTED",
-              "PRE_LISTENER_IDENTITY:PRE_LISTENER_COUNT",
-              "FIX_DELIVER:PRE_LISTENER_IDENTITY",
-              "MAIN_DUE_DRAIN:FIX_DELIVER",
-              "MAIN_DUE_WINDOW:MAIN_DUE_DRAIN",
-              "C_STORED:MAIN_DUE_WINDOW",
-              "POST_REQUEST_PRESENT:C_STORED",
-              "POST_REQUEST_ENABLED:POST_REQUEST_PRESENT",
-              "POST_LISTENER_CLEARED:POST_REQUEST_ENABLED",
-              "POST_CACHES_UNCHANGED:POST_LISTENER_CLEARED",
-              "POST_B_ROW_UNCHANGED:POST_CACHES_UNCHANGED",
-              "FINAL_B_QUERY:POST_B_ROW_UNCHANGED",
-              "FINAL_B_MISSING:POST_B_ROW_UNCHANGED",
-              "FINAL_B_MULTIPLE:POST_B_ROW_UNCHANGED",
-              "FINAL_B_CACHE:FINAL_B_UNIQUE",
-              "FINAL_A_CACHE_ABSENT:FINAL_B_CACHE",
-              "FINAL_CURRENT_ABSENT:FINAL_A_CACHE_ABSENT"
+              "SCENARIO:REPOSITORY",
+              "CONTENT:SCENARIO",
+              "BUTTON_READY:CONTENT",
+              "INITIAL_REQUEST:BUTTON_READY",
+              "INITIAL_LISTENER:INITIAL_REQUEST",
+              "STOP_MOVE:INITIAL_LISTENER",
+              "STOP_STATE:STOP_MOVE",
+              "STOP_FIX:STOP_STATE",
+              "STOP_DUE_DRAIN:STOP_FIX",
+              "STOP_LISTENER_CLEARED:STOP_DUE_DRAIN",
+              "STOP_NO_WRITE:STOP_LISTENER_CLEARED",
+              "STOP_EMPTY:STOP_NO_WRITE",
+              "RESUME_MOVE:STOP_EMPTY",
+              "RESUME_ENABLED:RESUME_MOVE",
+              "RESUME_NO_LISTENER:RESUME_ENABLED",
+              "RESUME_NO_WRITE:RESUME_NO_LISTENER",
+              "RETRY_REQUEST:RESUME_NO_WRITE",
+              "RETRY_LISTENER:RETRY_REQUEST",
+              "RETRY_FIX:RETRY_LISTENER",
+              "RETRY_WRITE_READY:RETRY_FIX",
+              "RETRY_ENABLED:RETRY_WRITE_READY",
+              "RETRY_ONE_WRITE:RETRY_ENABLED",
+              "RETRY_ONE_ROW:RETRY_ONE_WRITE",
+              "RETRY_LAT:RETRY_ONE_ROW",
+              "RETRY_LON:RETRY_LAT",
+              "RETRY_LISTENER_CLEARED:RETRY_LON"
           ]
 
           def weather_phase(failure):
@@ -748,7 +750,7 @@ jobs:
                       state = "REPORT_EXIT_MISMATCH"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"weather_gps_favorite_due_f6ca2907_one","status":status,"state":state,
+              receipt = {"scope":"weather_gps_foreground_45840cf6_boundary_one","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
