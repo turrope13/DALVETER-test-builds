@@ -8,7 +8,7 @@ export PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C.UTF-8
 readonly w="$PWD"
 readonly sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02
 readonly tree=1dc79bbe8f3d5924cb42fc53190683f19c711e07
-readonly recovery=1576ac1ed52dc5c4a30b395cb46091481020c0b4
+readonly recovery=5663feafab15b6242bfd1efef04b11f2318aa01a
 readonly user=dalvetertz01
 readonly tools="$w/toolchain" archive="$w/archives"
 readonly java="$tools/jdk-17" sdk="$tools/android-sdk"
@@ -198,6 +198,7 @@ download = {
     "archive directory is inside an existing tool or cache directory": "DIRECTORY_REJECTED",
 }
 install = {
+    "install parent must not be the filesystem root": "DIRECTORY_REJECTED",
     "install destination is inside an existing tool or cache directory": "DIRECTORY_REJECTED",
     "install destination is inside an existing tool layout": "DIRECTORY_REJECTED",
     "unsafe install parent ownership or write permissions": "DIRECTORY_REJECTED",
@@ -257,7 +258,7 @@ observed=$("${gitclean[@]}" --git-dir="$w/recovery.git" rev-parse --verify FETCH
     toolchain_block RECOVERY_LOCK GIT_BLOB "$?"
 (
     cd "$w/recovery" &&
-    printf '%s  %s\n' '0d087390131d5040f02448529393d2dfca2595f29f6abf0446c249d62c89aec9' dalveter_verify_toolchain.py |
+    printf '%s  %s\n' 'c30ed177b57eb92a5e970bbe810e72cf58aa9ded02f78e35d9fb6d6c0b20aba9' dalveter_verify_toolchain.py |
         sha256sum --check --status
 ) >"$w/recovery-pin.log" 2>&1 || toolchain_block RECOVERY_SCRIPT SHA256_CHECK "$?"
 (
