@@ -1,11 +1,11 @@
-name: P0 isolated completed outing edit UI evidence
+name: P0 completed outing edit first-boundary receipt
 on:
   push:
-    branches: [p0-journal-completed-edit-ui-20261221-05a]
+    branches: [p0-journal-completed-edit-ui-20261221-06a]
 permissions: {}
 jobs:
   map:
-    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.run_attempt == 1
+    if: github.repository_id == '1503109573' && github.repository == 'turrope13/DALVETER-test-builds' && github.event.repository.private == false && github.event_name == 'push' && github.event.deleted == false && github.ref == 'refs/heads/p0-journal-completed-edit-ui-20261221-06a' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=ed6ac46e43068ebc7a37b7758b52e9c49e7ffae8
-          tree=b1e7f3f1087481cfc71dc1f7d9c8b3654a2f0249
+          sha=3c2199921c6fed527d9259fead38e749ecca52e5
+          tree=711eb05eeb0e0e7bf37bce045c01d7dd0d9e7ec0
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=ed6ac46e43068ebc7a37b7758b52e9c49e7ffae8
+          sha=3c2199921c6fed527d9259fead38e749ecca52e5
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'ed6ac46e43068ebc7a37b7758b52e9c49e7ffae8:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '3c2199921c6fed527d9259fead38e749ecca52e5:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -563,21 +563,40 @@ jobs:
           
           SUITE = "ru.dikora.app.ui.JournalCompletedEditUiTest"
           PRIMARY = "changedStartAfterEndShowsInlineErrorAndAllowsSavingAtEnd"
-          SUITES = {SUITE: [PRIMARY, "legacyInvertedIntervalAllowsSavingNoteWithoutChangingStart"]}
-          WITNESS_TYPE = SUITE + "$SaveEnabledAfterInvalidStartAccepted"
+          LEGACY = "legacyInvertedIntervalAllowsSavingNoteWithoutChangingStart"
+          SUITES = {SUITE: (PRIMARY, LEGACY)}
+          PHASE_TYPE = SUITE + "$PhaseWitness"
+          COMMON_PHASES = (
+              "FIXTURE_SETUP","FIXTURE_SEED","FIXTURE_READ","FIXTURE_VALUES","SCREEN_MOUNT",
+              "EDIT_DISCOVERY","EDIT_OPEN","EDIT_TITLE","INITIAL_START_LABEL","FIXTURE_END","FIXTURE_INTERVAL",
+              "INITIAL_SAVE","NOTE_INPUT","SAVE_CLICK","SAVE_RETURN","SAVED_NOTE_VISIBLE",
+              "PERSISTED_ROW","PERSISTED_NOTE","PERSISTED_START","PERSISTED_END",
+          )
           WITNESS_CODES = {
-              WITNESS_TYPE: ("SAVE_ENABLED_AFTER_INVALID_START_ACCEPTED",),
-              "java.lang.AssertionError": (
-                  "INVALID_START_NOT_CONFIRMED","SAVE_NOT_FOUND","SAVE_AMBIGUOUS","SAVE_ACTION_NOT_CONFIRMED",
-              ),
+              PRIMARY: {
+                  PHASE_TYPE: COMMON_PHASES + (
+                      "INVALID_SEMANTICS_READ","INVALID_REASON","INVALID_DRAFT",
+                      "INVALID_DATE_FORMAT","INVALID_DATE_OPEN","INVALID_DATE_DAY","INVALID_DATE_CONFIRM","INVALID_DATE_LABEL",
+                      "EQUALITY_DATE_FORMAT","EQUALITY_DATE_OPEN","EQUALITY_DATE_DAY","EQUALITY_DATE_CONFIRM","EQUALITY_DATE_LABEL",
+                      "EQUALITY_REASON","EQUALITY_SAVE","EQUALITY_DRAFT",
+                  ),
+                  SUITE + "$SaveEnabledAfterInvalidStartAccepted": ("SAVE_ENABLED_AFTER_INVALID_START_ACCEPTED",),
+                  "java.lang.AssertionError": (
+                      "INVALID_START_NOT_CONFIRMED","SAVE_NOT_FOUND","SAVE_AMBIGUOUS","SAVE_ACTION_NOT_CONFIRMED",
+                  ),
+              },
+              LEGACY: {PHASE_TYPE: COMMON_PHASES + ("LEGACY_REASON","LEGACY_START","LEGACY_SAVE")},
           }
 
-          def journal_phase(failure):
+          def journal_phase(case, failure):
               if failure.tag != "failure" or set(failure.attrib) != {"message","type"} or len(failure):
                   return None
-              kind, message = failure.get("type"), failure.get("message")
-              return next((code for code in WITNESS_CODES.get(kind, ())
-                           if message == kind + ": JOURNAL_COMPLETED_EDIT:" + code), None)
+              for kind, codes in WITNESS_CODES.get(case, {}).items():
+                  if failure.get("type") == kind:
+                      return next((code for code in codes
+                                   if failure.get("message") == kind + ": JOURNAL_COMPLETED_EDIT:" + code), None)
+              return None
+
           STAGES = {
               "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
               "NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks",
@@ -585,72 +604,72 @@ jobs:
           }
           LIMIT = 4 * 1024 * 1024
           
-          def inspect(directory, started, suite, cases, phase_witnesses):
+          def inspect(directory, started, suite, cases):
               filename = "TEST-" + suite + ".xml"
               if any(p.is_symlink() for p in (directory, *directory.parents)):
-                  return "UNSAFE_PATH", {}, None
+                  return "UNSAFE_PATH", {}, None, {}
               if not directory.is_dir():
-                  return "MISSING", {}, None
+                  return "MISSING", {}, None, {}
               report = directory / filename
               try:
                   fd = os.open(report, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                   with os.fdopen(fd, "rb") as stream:
                       meta = os.fstat(stream.fileno())
                       if not stat.S_ISREG(meta.st_mode) or meta.st_size < 1 or meta.st_size > LIMIT:
-                          return "UNSAFE_FILE", {}, None
+                          return "UNSAFE_FILE", {}, None, {}
                       if meta.st_mtime_ns < started:
-                          return "STALE", {}, None
+                          return "STALE", {}, None, {}
                       data = stream.read(LIMIT + 1)
                       final = os.fstat(stream.fileno())
                       if len(data) != meta.st_size or final.st_size != meta.st_size or final.st_mtime_ns != meta.st_mtime_ns or final.st_ctime_ns != meta.st_ctime_ns:
-                          return "CHANGED_DURING_READ", {}, None
+                          return "CHANGED_DURING_READ", {}, None, {}
               except FileNotFoundError:
-                  return "MISSING", {}, None
+                  return "MISSING", {}, None, {}
               except OSError:
-                  return "UNSAFE_FILE", {}, None
+                  return "UNSAFE_FILE", {}, None, {}
               try:
                   decoded = data.decode("utf-8-sig")
                   if re.search(r"<!\s*(DOCTYPE|ENTITY)\b", decoded, re.I):
-                      return "UNSAFE_XML", {}, None
+                      return "UNSAFE_XML", {}, None, {}
                   root = ET.fromstring(decoded)
               except (UnicodeError, ET.ParseError):
-                  return "INVALID_XML", {}, None
+                  return "INVALID_XML", {}, None, {}
               if root.tag != "testsuite" or root.get("name") != suite:
-                  return "CASE_SET_MISMATCH", {}, None
+                  return "CASE_SET_MISMATCH", {}, None, {}
               if any(el.tag not in ("properties", "testcase", "system-out", "system-err") for el in root):
-                  return "INVALID_XML", {}, None
-              states = {}
+                  return "INVALID_XML", {}, None, {}
+              states, phases = {}, {}
               markers = {"failure":"FAIL","error":"ERROR","skipped":"SKIP"}
               for el in root.findall("testcase"):
-                  name = el.get("name", "")
-                  suffixes = ("()[34]","[34]","()")
-                  for suffix in suffixes:
-                      if name.endswith(suffix):
-                          name = name[:-len(suffix)]
+                  raw_name = el.get("name", "")
+                  for suffix in ("()[34]","[34]","()"):
+                      if raw_name.endswith(suffix):
+                          raw_name = raw_name[:-len(suffix)]
                           break
-                  if el.get("classname") != suite or name not in cases or name in states:
-                      return "CASE_SET_MISMATCH", {}, None
+                  name = next((case for case in cases if case == raw_name), None)
+                  if el.get("classname") != suite or name is None or name in states:
+                      return "CASE_SET_MISMATCH", {}, None, {}
                   if any(c.tag not in ("failure","error","skipped","system-out","system-err") for c in el):
-                      return "INVALID_XML", {}, None
+                      return "INVALID_XML", {}, None, {}
                   sub = [c for c in el if c.tag in markers]
                   if len(sub) > 1 or any(len(c) for c in sub):
-                      return "INVALID_XML", {}, None
+                      return "INVALID_XML", {}, None, {}
                   states[name] = markers[sub[0].tag] if sub else "PASS"
-                  if sub and name == PRIMARY:
-                      witness = journal_phase(sub[0])
-                      if witness is not None:
-                          phase_witnesses.append((name,witness))
+                  if states[name] == "FAIL":
+                      phase = journal_phase(name, sub[0])
+                      if phase is not None:
+                          phases[name] = phase
               if set(states) != set(cases):
-                  return "CASE_SET_MISMATCH", {}, None
+                  return "CASE_SET_MISMATCH", {}, None, {}
               totals = Counter(states.values())
               aggregates = {"tests":len(cases),"failures":totals["FAIL"],"errors":totals["ERROR"],"skipped":totals["SKIP"]}
               if any(root.get(k) != str(v) for k,v in aggregates.items()):
-                  return "COUNT_MISMATCH", {}, None
+                  return "COUNT_MISMATCH", {}, None, {}
               # Reject nested markers/testcases; only direct case evidence is admissible.
               if len(list(root.iter("testcase"))) != len(cases) or any(
                       sum(1 for _ in root.iter(tag)) != totals[outcome] for tag, outcome in markers.items()):
-                  return "INVALID_XML", {}, None
-              return "EXACT", states, hashlib.sha256(data).hexdigest()
+                  return "INVALID_XML", {}, None, {}
+              return "EXACT", states, hashlib.sha256(data).hexdigest(), phases
           
           def verdict(state, states, rc):
               if state != "EXACT":
@@ -669,7 +688,7 @@ jobs:
                   print(f"{label}={raw if raw in ('success','failure','cancelled','skipped') and not (key=='TEST_STAGE' and raw=='skipped') else 'not_run'}")
               p = pathlib.Path(os.environ.get("P0") or "/tmp/combined-jvm-missing")
               state, rc, reports, statuses = "NOT_STARTED", None, [], {}
-              phase_witnesses = []
+              phase_witnesses = {}
               stamp, exitfile = p / "started", p / "exit"
               if stamp.is_file() and not exitfile.is_file():
                   state = "STARTED_NO_EXIT"
@@ -696,7 +715,7 @@ jobs:
                           else:
                               state = "EXACT"
                               for suite, cases in SUITES.items():
-                                  seen, fixed, digest = inspect(d, stamp.stat().st_mtime_ns, suite, cases, phase_witnesses)
+                                  seen, fixed, digest, phases = inspect(d, stamp.stat().st_mtime_ns, suite, cases)
                                   item = {"suite":suite,"state":seen,"cases":fixed}
                                   if digest is not None:
                                       item["sha256"] = digest
@@ -704,6 +723,7 @@ jobs:
                                   if seen != "EXACT":
                                       state = "CASE_EVIDENCE_REJECTED"
                                   statuses.update({(suite, m): v for m,v in fixed.items()})
+                                  phase_witnesses.update(phases)
                   else:
                       state = "INVALID_EXIT"
               if state == "EXACT" and (len(reports) != 1 or
@@ -719,10 +739,11 @@ jobs:
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
-              if (state == "EXACT" and status == "FAIL" and rc == 1 and
-                  statuses.get((SUITE,PRIMARY)) == "FAIL" and len(phase_witnesses) == 1 and
-                  phase_witnesses[0][0] == PRIMARY):
-                  receipt["failure_phase"] = phase_witnesses[0][1]
+              if state == "EXACT" and status == "FAIL" and rc == 1:
+                  fixed_phases = {case: phase_witnesses[case] for case in SUITES[SUITE]
+                                  if statuses.get((SUITE, case)) == "FAIL" and case in phase_witnesses}
+                  if fixed_phases:
+                      receipt["failure_phases"] = fixed_phases
               print(json.dumps(receipt, sort_keys=True))
               if code != 0:
                   stage = next((name for key,name in STAGES.items() if os.environ.get(key) == "failure"), None)
