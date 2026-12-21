@@ -1,0 +1,8 @@
+{
+  "ru.dikora.app.ui.HomeOfflineShortcutAccessibilityTest": [
+    "219a0d3d876fa8a25828aa4f2dd7e3f5191c9cd6",
+    [
+      "offlineMapsShortcutIsAvailableBeforeToolsAndKeepsNetworkOff"
+    ]
+  ]
+}

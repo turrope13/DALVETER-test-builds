@@ -1,0 +1,103 @@
+# Draft only: activation requires a different, separately reviewed commit.
+name: DALVETER exact Home offline shortcut check
+on:
+  push:
+    # First creation only. Never delete/recreate or reuse this name.
+    branches: [p0-home-offline-shortcut-1c69a281-20261221-push-held1]
+permissions: {}
+concurrency:
+  group: dalveter-p0-home-offline-shortcut-1c69a281-20261221-push-held1
+  cancel-in-progress: false
+jobs:
+  verify_homeoffline1:
+    if: >-
+      false &&
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-home-offline-shortcut-1c69a281-20261221-push-held1' &&
+      github.event.ref == 'refs/heads/p0-home-offline-shortcut-1c69a281-20261221-push-held1' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1' &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_sha == github.sha &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-home-offline-shortcut-1c69a281-disabled.yml@refs/heads/p0-home-offline-shortcut-1c69a281-20261221-push-held1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Fetch and verify the fixed Home shortcut controller and run one isolated job
+        shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          CONTROLLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          approved_ref='refs/heads/p0-home-offline-shortcut-1c69a281-20261221-push-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-home-offline-shortcut-1c69a281-disabled.yml@refs/heads/p0-home-offline-shortcut-1c69a281-20261221-push-held1'
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          # Validate the original typed push payload, not shell-coerced booleans.
+          /usr/bin/python3 -I - "$GITHUB_EVENT_PATH" "$approved_ref" "$CONTROLLER_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("homeoffline1_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict)
+              and type(repository.get("id")) is int
+              and repository["id"] == 1503109573
+              and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False
+              and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40
+              and event.get("after") == sys.argv[3]
+              and event.get("created") is True
+              and event.get("deleted") is False
+              and event.get("forced") is False
+          ):
+              raise SystemExit("homeoffline1_provenance=REJECTED")
+          PROVENANCE
+          w=$(mktemp -d /tmp/dalveter-homeoffline1.XXXXXXXX)
+          chmod 755 "$w"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" \
+            -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/controller-fetch.log" 2>&1
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          for script in run_homeoffline1.sh verify_homeoffline1.py homeoffline1.init.gradle homeoffline1-manifest.json lint_warm_bridge.py test_homeoffline1_offline_gate.sh test_homeoffline1_checkout_permissions.sh; do
+            git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
+          done
+          cd "$w"
+          sha256sum --check --status <<'PINNED'
+          58a8935b9d18dd41f0e2afa4c5ebbbfe53cecec5ab94795e93a148274c04314b  run_homeoffline1.sh
+          bcd44b8b712df2549238a162ea9e9d3b3e863f0284b77d1fb97e865e3f085b2f  verify_homeoffline1.py
+          0e289323e457f914a707ca3763023a3f162bc9d26afde8ebde50c72f3a3da411  homeoffline1.init.gradle
+          281f467751aa69bbd06181808e33262df2151542f4d8a9ba95518a976062d658  homeoffline1-manifest.json
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          c4ff8c0ae5f475d235ea8e1eeb1a382f969e258ebe665028b193d7214ac10774  test_homeoffline1_offline_gate.sh
+          e1a4f82210045b82f31781ad332447368d5923d3ecf7cba3f1e342fa9c4c1062  test_homeoffline1_checkout_permissions.sh
+          PINNED
+          chmod 644 homeoffline1.init.gradle lint_warm_bridge.py
+          # Run the pinned fixtures against the exact launcher before any Gradle.
+          env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C /bin/bash "$w/test_homeoffline1_offline_gate.sh" "$w/run_homeoffline1.sh"
+          env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C /bin/bash "$w/test_homeoffline1_checkout_permissions.sh" "$w/run_homeoffline1.sh"
+          # Never forward workflow tokens, credential helpers, signing or remote cache variables.
+          env -i PATH=/usr/bin:/usr/sbin:/bin "JAVA_HOME_17_X64=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" /bin/bash "$w/run_homeoffline1.sh"
