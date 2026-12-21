@@ -1,11 +1,11 @@
-name: P0 isolated weather favorite and late GPS JVM evidence
+name: P0 isolated map toolbar touch on Robolectric API 34
 on:
   push:
-    branches: [p0-weather-gps-due-f6ca2907-20261221-06a]
+    branches: [p0-map-toolbar-touch-5df737b1-20261221-07a]
 permissions: {}
 jobs:
   map:
-    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.run_attempt == 1
+    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.event.created == true && github.event.deleted == false && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
-          tree=04b7ec6abd274f255cde609cfed2083b8db3b7b9
+          sha=5df737b1ce9dc68547932a0a15c1cd60874e88d6
+          tree=a17661c5257eca06ba0dd89e3e7724aca20a2a88
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
+          sha=5df737b1ce9dc68547932a0a15c1cd60874e88d6
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -214,7 +214,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.defaultGraphicsTapInsertsTheOfflineSearchItem --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.nativeGraphicsTapInsertsTheOfflineSearchItem --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'f6ca2907a1f42ec405a418889d90ab0a8939387d:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '5df737b1ce9dc68547932a0a15c1cd60874e88d6:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -285,7 +285,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.defaultGraphicsTapInsertsTheOfflineSearchItem --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.nativeGraphicsTapInsertsTheOfflineSearchItem --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -314,7 +314,7 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute one fixed delayed-GPS weather case, offline
+      - name: Execute Default and Native toolbar touch methods, network isolated
         id: test
         shell: bash
         run: |
@@ -323,7 +323,7 @@ jobs:
           [[ ! -e "$j" && ! -L "$j" ]]
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.defaultGraphicsTapInsertsTheOfflineSearchItem --tests ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest.nativeGraphicsTapInsertsTheOfflineSearchItem --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -561,56 +561,18 @@ jobs:
           import hashlib, json, os, pathlib, re, stat, sys, xml.etree.ElementTree as ET
           from collections import Counter
           
-          SUITE = "ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest"
-          METHOD = "lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast"
-          SUITES = {SUITE: [METHOD]}
-
-          WITNESS_TYPE = "ru.dikora.app.ui.WeatherGpsMilestoneFailure"
-          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_GPS_V1:"
-          WITNESS_PAIRS = [
-              "ACTIVITY:START",
-              "GPS_SETUP:ACTIVITY",
-              "REPOSITORY:GPS_SETUP",
-              "CONTENT:REPOSITORY",
-              "PREVIOUS_CACHE:CONTENT",
-              "REQUEST_CLICK:PREVIOUS_CACHE",
-              "LISTENER_READY:REQUEST_CLICK",
-              "MENU_OPEN:LISTENER_READY",
-              "MENU_B_PRESENT:MENU_OPEN",
-              "MENU_B_CLICK:MENU_B_PRESENT",
-              "PRE_B_CACHE:MENU_B_CLICK",
-              "PRE_A_CACHE_ABSENT:PRE_B_CACHE",
-              "PRE_B_ROW:PRE_A_CACHE_ABSENT",
-              "PRE_B_FAVORITE:PRE_B_ROW",
-              "PRE_B_RECENCY:PRE_B_FAVORITE",
-              "PRE_LOCATION_COUNT:PRE_B_RECENCY",
-              "PRE_FIX_STARTED:PRE_LOCATION_COUNT",
-              "PRE_LISTENER_COUNT:PRE_FIX_STARTED",
-              "PRE_LISTENER_IDENTITY:PRE_LISTENER_COUNT",
-              "FIX_DELIVER:PRE_LISTENER_IDENTITY",
-              "MAIN_DUE_DRAIN:FIX_DELIVER",
-              "MAIN_DUE_WINDOW:MAIN_DUE_DRAIN",
-              "C_STORED:MAIN_DUE_WINDOW",
-              "POST_REQUEST_PRESENT:C_STORED",
-              "POST_REQUEST_ENABLED:POST_REQUEST_PRESENT",
-              "POST_LISTENER_CLEARED:POST_REQUEST_ENABLED",
-              "POST_CACHES_UNCHANGED:POST_LISTENER_CLEARED",
-              "POST_B_ROW_UNCHANGED:POST_CACHES_UNCHANGED",
-              "FINAL_B_QUERY:POST_B_ROW_UNCHANGED",
-              "FINAL_B_MISSING:POST_B_ROW_UNCHANGED",
-              "FINAL_B_MULTIPLE:POST_B_ROW_UNCHANGED",
-              "FINAL_B_CACHE:FINAL_B_UNIQUE",
-              "FINAL_A_CACHE_ABSENT:FINAL_B_CACHE",
-              "FINAL_CURRENT_ABSENT:FINAL_A_CACHE_ABSENT"
-          ]
-
-          def weather_phase(failure):
-              if failure.tag != "failure" or set(failure.attrib) != {"message","type"} or len(failure):
+          SUITE = "ru.dikora.app.ui.MapSearchToolbarTouchDispatchTest"
+          DEFAULT = "defaultGraphicsTapInsertsTheOfflineSearchItem"
+          NATIVE = "nativeGraphicsTapInsertsTheOfflineSearchItem"
+          SUITES = {SUITE: [DEFAULT, NATIVE]}
+          # Only the fixed markers from awaitUnique in the exact source may be reported.
+          PHASES = ("HOME_NOT_READY", "BOTTOM_MAP_TAB_NOT_UNIQUE", "OFFLINE_OVERVIEW_NOT_READY",
+                    "TOOLBAR_SEARCH_NOT_UNIQUE", "SEARCH_ITEM_NOT_INSERTED", "EDITABLE_QUERY_NOT_FOUND")
+          def map_phase(failure):
+              if (failure.tag != "failure" or set(failure.attrib) != {"message","type"}
+                  or len(failure) or failure.get("type") != "java.lang.AssertionError"):
                   return None
-              if failure.get("type") != WITNESS_TYPE:
-                  return None
-              message = failure.get("message")
-              return next((pair for pair in WITNESS_PAIRS if message == WITNESS_PREFIX + pair), None)
+              return next((p for p in PHASES if failure.get("message") == "java.lang.AssertionError: MAP_SEARCH_TAP: " + p), None)
           STAGES = {
               "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
               "NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks",
@@ -670,7 +632,7 @@ jobs:
                       return "INVALID_XML", {}, None
                   states[name] = markers[sub[0].tag] if sub else "PASS"
                   if sub:
-                      witness = weather_phase(sub[0])
+                      witness = map_phase(sub[0])
                       if witness is not None:
                           phase_witnesses.append((name,witness))
               if set(states) != set(cases):
@@ -696,6 +658,12 @@ jobs:
                   return "INCOMPLETE", 3
               return "PASS", 0
           
+          def allowed_entry(path, expected):
+              if path.is_symlink(): return False
+              if path.name in expected: return path.is_file()
+              if path.name != "binary" or not path.is_dir(): return False
+              return all(not c.is_symlink() and c.is_file() and c.name in {"output.bin","output.bin.idx","results.bin"} for c in path.iterdir())
+
           def main():
               for key, label in STAGES.items():
                   raw = os.environ.get(key)
@@ -724,7 +692,7 @@ jobs:
                               state = "UNSAFE_PATH"
                           elif not d.is_dir():
                               state = "MISSING"
-                          elif not all(c.name in expected or (c.name == "binary" and c.is_dir() and not c.is_symlink()) for c in d.iterdir()):
+                          elif not all(allowed_entry(c, expected) for c in d.iterdir()):
                               state = "UNEXPECTED_REPORT"
                           else:
                               state = "EXACT"
@@ -740,7 +708,7 @@ jobs:
                   else:
                       state = "INVALID_EXIT"
               if state == "EXACT" and (len(reports) != 1 or
-                  [len(entry["cases"]) for entry in reports] != [1] or len(statuses) != 1):
+                  [len(entry["cases"]) for entry in reports] != [2] or len(statuses) != 2):
                   state = "MANIFEST_REJECTED"
               if state == "EXACT":
                   has_failure = any(v in ("FAIL","ERROR") for v in statuses.values())
@@ -748,14 +716,13 @@ jobs:
                       state = "REPORT_EXIT_MISMATCH"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"weather_gps_favorite_due_f6ca2907_one","status":status,"state":state,
+              receipt = {"scope":"map_toolbar_touch_5df737b1_api34_default_native","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
-              if (state == "EXACT" and status == "FAIL" and rc == 1 and
-                  statuses == {(SUITE,METHOD):"FAIL"} and len(phase_witnesses) == 1 and
-                  phase_witnesses[0][0] == METHOD):
-                  receipt["failure_phase"] = phase_witnesses[0][1]
+              if state == "EXACT" and status == "FAIL" and rc == 1:
+                  receipt["failure_phases"] = {m: phase for m,phase in phase_witnesses
+                      if statuses.get((SUITE,m)) == "FAIL"}
               print(json.dumps(receipt, sort_keys=True))
               if code != 0:
                   stage = next((name for key,name in STAGES.items() if os.environ.get(key) == "failure"), None)
