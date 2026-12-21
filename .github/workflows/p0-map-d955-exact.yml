@@ -575,7 +575,7 @@ jobs:
               if len(body) > 65536 or not body.startswith(header + "\n") or not body.endswith("\n"):
                   return False
               frames = body[len(header) + 1:-1].split("\n")
-              if not 5 <= len(frames) <= 512 or any(
+              if not 6 <= len(frames) <= 512 or any(
                   not re.fullmatch(r"\tat [^\s()]+\([^\r\n()]*\)", frame) for frame in frames
               ):
                   return False
