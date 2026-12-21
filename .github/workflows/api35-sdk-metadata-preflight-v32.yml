@@ -1,0 +1,177 @@
+# Inert until separately reviewed and deliberately activated. Never accept/observe an SDK prompt here.
+name: API35 v3.2 preflight only (official metadata and license identity)
+on:
+  push:
+    branches: [api35-sdk-metadata-preflight-v32]
+permissions: {}
+jobs:
+  metadata:
+    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1 && github.ref == 'refs/heads/api35-sdk-metadata-preflight-v32'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check hosted x64 and inspect only official stable metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${RUNNER_DEBUG:-0}" == 1 || "$(uname -m)" != x86_64 ||
+                "${ANDROID_HOME:-}" != /usr/local/lib/android/sdk ||
+                ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            echo 'PREFLIGHT_ONLY status=BLOCKED code=RUNNER_TOOLCHAIN'
+            exit 2
+          fi
+          if [[ ! -c /dev/kvm ]]; then
+            echo 'PREFLIGHT_ONLY status=BLOCKED code=KVM_DEVICE_ABSENT'
+            exit 2
+          fi
+          # Character-device presence only, not a usability, boot, provenance or acceptance assertion.
+          python3 -I - <<'PY'
+          import hashlib
+          import re
+          import ssl
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          BASE = "https://dl.google.com/android/repository/"
+          CORE = "repository2-3.xml"
+          IMAGES = "sys-img/google_apis/sys-img2-3.xml"
+          LICENSE_ID = "android-sdk-license"
+          TERMS_SHA256 = "1268aeee833b3a62463b58bd6df146b7835a0a94d8905511223ac415fe733f57"
+          EMU = "emulator"
+          TOOLS = "platform-tools"
+          IMAGE = "system-images;android-35;google_apis;x86_64"
+          # The first three fields pin the SDK package; the last four pin its dependency and Linux archive.
+          EXPECTED = {
+              EMU: (CORE, (37, 3, 10), (), "linux", "emulator-linux_x64-16970787.zip",
+                    350068887, "5f7314368fc6c05c937f6991bb4106214dc389e7"),
+              TOOLS: (CORE, (37, 0, 3), (), "linux", "platform-tools_r37.0.3-linux.zip",
+                      9571024, "e1579b288a7ae4e9bc28dedec6a154d78b3c04ed"),
+              IMAGE: (IMAGES, (9, 0, 0), ((EMU, (33, 1, 24)),), None, "x86_64-35_r09.zip",
+                      1738815903, "0103e6dab21290c4b9d16550a3ce99476f884eef"),
+          }
+          MAX_XML = 4 * 1024 * 1024
+
+
+          class Block(Exception):
+              pass
+
+
+          def require(condition, code):
+              if not condition:
+                  raise Block(code)
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  raise Block("METADATA_TRANSPORT")
+
+
+          def fetch_metadata(opener, file):
+              # This never follows the XML archive URLs or invokes sdkmanager.
+              require(file in (CORE, IMAGES), "METADATA_SOURCE")
+              url = BASE + file
+              request = urllib.request.Request(url, headers={"Accept-Encoding": "identity"})
+              with opener.open(request, timeout=15) as response:
+                  require(response.status == 200 and response.geturl() == url and
+                          response.headers.get("Content-Encoding", "identity") == "identity",
+                          "METADATA_TRANSPORT")
+                  raw = response.read(MAX_XML + 1)
+              require(0 < len(raw) <= MAX_XML and b"<!DOCTYPE" not in raw and b"<!ENTITY" not in raw,
+                      "METADATA_FORMAT")
+              return ET.fromstring(raw)
+
+
+          def exactly_one(nodes, code):
+              require(len(nodes) == 1, code)
+              return nodes[0]
+
+
+          def revision(node):
+              require(node is not None, "SDK_REVISION")
+              tags = [x.tag for x in node]
+              require("major" in tags and len(set(tags)) == len(tags) and
+                      set(tags) <= {"major", "minor", "micro"}, "SDK_REVISION")
+              parts = [node.findtext(key, "0") for key in ("major", "minor", "micro")]
+              require(all(re.fullmatch(r"[0-9]{1,6}", part) for part in parts), "SDK_REVISION")
+              return tuple(map(int, parts))
+
+
+          def terms_match(license_id, shown_terms, expected_sha=TERMS_SHA256):
+              # Accept a separately bounded text body only. Do not parse a live CLI prompt from this.
+              if license_id != LICENSE_ID or not isinstance(shown_terms, str) or not 1 <= len(shown_terms) <= 65536:
+                  return False
+              if any((ord(char) < 32 and char not in "\r\n\t") or ord(char) > 126 for char in shown_terms):
+                  return False
+              digest = hashlib.sha256(" ".join(shown_terms.split()).encode("ascii")).hexdigest()
+              return digest == expected_sha
+
+
+          def self_test_terms():
+              text = "Synthetic approved agreement. This is not a real license."
+              digest = hashlib.sha256(text.encode("ascii")).hexdigest()
+              accepts = [
+                  terms_match(LICENSE_ID, text, digest),
+                  terms_match(LICENSE_ID, "\n " + text.replace(" agreement", "\n\tagreement") + "\r\n", digest),
+              ]
+              rejects = [
+                  terms_match("other-license", text, digest),
+                  terms_match(LICENSE_ID, "Accept? (y/N): " + text, digest),
+                  terms_match(LICENSE_ID, text + "\nUnexpected addendum.", digest),
+                  terms_match(LICENSE_ID, text + "\x00", digest),
+                  terms_match(LICENSE_ID, text + " " * 65536, digest),
+                  terms_match(LICENSE_ID, text + "\n" + text, digest),
+                  terms_match(LICENSE_ID, "", digest),
+              ]
+              require(all(accepts) and not any(rejects), "SELF_TEST")
+
+
+          def check_package(root, path, expected):
+              _, rev, deps, host, archive_name, size, checksum = expected
+              p = exactly_one([
+                  p for p in root.findall("remotePackage")
+                  if p.get("path") == path and [x.get("ref") for x in p.findall("channelRef")] == ["channel-0"]
+              ], "SDK_PACKAGE")
+              require(revision(exactly_one(p.findall("revision"), "SDK_REVISION")) == rev, "SDK_REVISION")
+              refs = p.findall("uses-license")
+              require([x.get("ref") for x in refs] == [LICENSE_ID], "SDK_LICENSE_ID")
+              contract = exactly_one([n for n in root.findall("license") if n.get("id") == LICENSE_ID],
+                                     "SDK_LICENSE_ID")
+              require(len(contract) == 0 and terms_match(LICENSE_ID, contract.text), "SDK_LICENSE_TEXT")
+              found_deps = tuple((d.get("path"), revision(d.find("min-revision")))
+                                 for d in p.findall("dependencies/dependency"))
+              require(found_deps == deps, "SDK_DEPENDENCIES")
+              a = exactly_one([a for a in p.findall("archives/archive") if a.findtext("host-os") == host],
+                              "SDK_ARCHIVE_REFERENCE")
+              host_arch = "x64" if path == EMU else None
+              require(a.findtext("host-arch") == host_arch, "SDK_ARCHIVE_REFERENCE")
+              require((a.findtext("complete/url"), a.findtext("complete/size"),
+                       a.findtext("complete/checksum")) == (archive_name, str(size), checksum),
+                      "SDK_ARCHIVE_REFERENCE")
+              if path == IMAGE:
+                  require((p.findtext("type-details/api-level"), p.findtext("type-details/tag/id"),
+                           p.findtext("type-details/abi"), p.findtext("type-details/vendor/id")) ==
+                          ("35", "google_apis", "x86_64", "google"), "SDK_IMAGE_IDENTITY")
+
+
+          def main():
+              self_test_terms()
+              opener = urllib.request.build_opener(
+                  urllib.request.ProxyHandler({}), NoRedirect(),
+                  urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+              )
+              docs = {file: fetch_metadata(opener, file) for file in (CORE, IMAGES)}
+              for path, expected in EXPECTED.items():
+                  check_package(docs[expected[0]], path, expected)
+
+
+          try:
+              main()
+          except Block as error:
+              print("PREFLIGHT_ONLY status=BLOCKED code=" + str(error))
+              raise SystemExit(2)
+          except (OSError, ValueError, ET.ParseError):
+              print("PREFLIGHT_ONLY status=BLOCKED code=METADATA_UNAVAILABLE")
+              raise SystemExit(2)
+          print("PREFLIGHT_ONLY status=METADATA_MATCH code=SDK_PROMPT_NOT_OBSERVED "
+                "license_acceptance=NOT_RUN package_install=NOT_RUN android_boot=NOT_RUN")
+          PY
