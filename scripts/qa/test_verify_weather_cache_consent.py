@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Synthetic controller receipt tests: no Gradle, network, or Android execution."""
+import contextlib
+import io
+import json
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import verify_weather_cache_consent as gate
@@ -45,6 +50,19 @@ def failed_log(stanza=None):
 def green_log():
     return [gate.OFFLINE, gate.GRAPH, BEGIN, b"> Task :app:testDebugUnitTest", END_OK,
             b"BUILD SUCCESSFUL in 12s"]
+
+
+def test_suite():
+    suite = ET.Element("testsuite", name=gate.RED_CLASS, tests="1", failures="0", errors="0", skipped="0")
+    row = ET.SubElement(suite, "testcase", classname=gate.RED_CLASS, name=gate.RED_METHOD)
+    return suite, row
+
+
+def collect_fixture(suite):
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "report.xml"
+        ET.ElementTree(suite).write(path, encoding="utf-8")
+        return gate.collect_class(path, gate.RED_CLASS, [gate.RED_METHOD], 0)
 
 
 class ReceiptTest(unittest.TestCase):
@@ -121,6 +139,107 @@ class ReceiptTest(unittest.TestCase):
         for extra in (OTHER_FAILURE, FAILURE_HEADING, DIAGNOSTIC, b"> Task :app:compileDebugKotlin FAILED"):
             with self.subTest(extra=extra), self.assertRaises(gate.Invalid):
                 self.proof(green_log() + [extra], 0)
+
+
+    def test_exact_runtime_marker_must_precede_failure_and_cannot_have_a_padded_alias(self):
+        for early, late in ((b" \t" + END_FAIL, END_FAIL), (END_FAIL, b" " + END_FAIL),
+                            (END_FAIL, END_FAIL + b"\t")):
+            rows = [early if row == END_FAIL else row for row in failed_log()] + [late]
+            with self.subTest(early=early, late=late), self.assertRaises(gate.Invalid):
+                self.proof(rows, 1)
+        green = green_log() + [b" " + END_OK]
+        with self.assertRaises(gate.Invalid):
+            self.proof(green, 0)
+
+    def test_only_one_gradle_failed_footer_after_the_diagnostic_is_admitted(self):
+        rows = failed_log()
+        footer = rows[-1]
+        cases = (rows[:-1], rows + [footer], rows + [b" " + footer],
+                 rows[:-1] + [b"BUILD FAILED in unknown-time"], [footer] + rows[:-1])
+        for bad in cases:
+            with self.subTest(bad=bad), self.assertRaises(gate.Invalid):
+                self.proof(bad, 1)
+
+    def test_a_nonlocal_or_incomplete_test_report_does_not_attribute_red(self):
+        for value in (b"https://example.invalid/index.html", b"file://foreign/index.html",
+                      b"file:///", b"/not-a-file-url/index.html", b"file:///tmp/bad%zz/index.html",
+                      b"file:///tmp/report.txt"):
+            rows = [gate.TEST_DIAGNOSTIC + value if row == DIAGNOSTIC else row for row in failed_log()]
+            with self.subTest(value=value), self.assertRaises(gate.Invalid):
+                self.proof(rows, 1)
+
+    def test_nested_junit_status_tags_or_count_lookalikes_are_not_passes(self):
+        for parent_tag in ("suite-output", "properties", "case-output", "case-result"):
+            for child_tag in ("failure", "error", "skipped", "failures"):
+                suite, row = test_suite()
+                if parent_tag == "suite-output":
+                    parent = ET.SubElement(suite, "system-out")
+                elif parent_tag == "properties":
+                    parent = ET.SubElement(ET.SubElement(suite, "properties"), "property",
+                                           name="a", value="b")
+                elif parent_tag == "case-output":
+                    parent = ET.SubElement(row, "system-err")
+                else:
+                    parent = ET.SubElement(row, "skipped")
+                    suite.set("skipped", "1")
+                ET.SubElement(parent, child_tag)
+                with self.subTest(parent_tag=parent_tag, child_tag=child_tag), self.assertRaises(gate.Invalid):
+                    collect_fixture(suite)
+
+    def test_suite_totals_must_be_exact_not_a_nested_count_lookalike(self):
+        for key in ("tests", "failures", "errors", "skipped"):
+            for value in (None, "2", "00"):
+                suite, _ = test_suite()
+                if value is None:
+                    del suite.attrib[key]
+                else:
+                    suite.set(key, value)
+                with self.subTest(key=key, value=value), self.assertRaises(gate.Invalid):
+                    collect_fixture(suite)
+
+    def test_nested_count_attributes_do_not_belong_to_any_child(self):
+        for key in ("tests", "failures", "errors", "skipped"):
+            for place in ("testcase", "property"):
+                suite, row = test_suite()
+                child = row if place == "testcase" else ET.SubElement(ET.SubElement(suite, "properties"),
+                                                                         "property", name="a", value="b")
+                child.set(key, "0")
+                with self.subTest(key=key, place=place), self.assertRaises(gate.Invalid):
+                    collect_fixture(suite)
+
+    def test_home_format_red_receipt_keeps_raw_report_path_and_xml_output_private(self):
+        suite, row = test_suite()
+        row.append(failure())
+        suite.set("failures", "1")
+        ET.SubElement(suite, "system-out").text = "PRIVATE_LOG_SENTINEL <failure>text only</failure>"
+        rows = [
+            gate.OFFLINE, gate.GRAPH, BEGIN, b"> Task :app:testDebugUnitTest FAILED", END_FAIL, b"",
+            FAILURE_HEADING, b"", WHAT, TEST_FAILURE,
+            gate.TEST_DIAGNOSTIC +
+            b"file:///home/runner/PRIVATE%20REPORT/app/build/reports/tests/testDebugUnitTest/index.html",
+            b"", b"* Try:", b"> Run with --stacktrace option to get the stack trace.", b"",
+            b"BUILD FAILED in 1m 24s", b"30 actionable tasks: 12 executed, 18 up-to-date",
+        ]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("integrity-before-ok", "integrity-pre-offline-ok", "integrity-after-ok",
+                         "graph-ok", "sdk-ok", "warm-ok", "worker-cleaned", "started"):
+                (root / name).touch()
+            output = root / "src/app/build/test-results/testDebugUnitTest"
+            output.mkdir(parents=True)
+            ET.ElementTree(suite).write(output / ("TEST-" + gate.RED_CLASS + ".xml"), encoding="utf-8")
+            (root / "exit").write_bytes(b"1\n")
+            (root / "test.log").write_bytes(b"\n".join(rows) + b"\n")
+            out = io.StringIO()
+            args = ["verify_weather_cache_consent.py", "receipt", "RED", str(root)]
+            with patch.object(sys, "argv", args), contextlib.redirect_stdout(out):
+                self.assertEqual(gate.main(), 0)
+            result = json.loads(out.getvalue())
+            self.assertEqual((result["status"], result["state"], result["gradle_exit"]),
+                             ("FAIL", "EXPECTED_RED_CONTROL_ACCEPTED", 1))
+            self.assertEqual(result["cases"], {gate.RED_CLASS + "." + gate.RED_METHOD: "FAIL"})
+            for forbidden in ("file:///", "PRIVATE", "BUILD FAILED", gate.RED_MESSAGE, str(root)):
+                self.assertNotIn(forbidden, out.getvalue())
 
 
 if __name__ == "__main__":

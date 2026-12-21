@@ -51,6 +51,12 @@ BUILD_FAILURE = b"FAILURE: Build failed with an exception."
 WHAT_WENT_WRONG = b"* What went wrong:"
 TEST_TASK_FAILURE = b"Execution failed for task '" + APP_TASK + b"'."
 TEST_DIAGNOSTIC = b"> There were failing tests. See the report at: "
+LOCAL_HTML_REPORT = re.compile(re.escape(TEST_DIAGNOSTIC) +
+                               rb"file:///(?:(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+/)*index\.html")
+FAILED_FOOTER = re.compile(
+    rb"BUILD FAILED in (?:[0-9]+ms|[1-9][0-9]*s|[1-9][0-9]*m(?: [1-9][0-9]*s)?"
+    rb"|[1-9][0-9]*h(?: [1-9][0-9]*m)?(?: [1-9][0-9]*s)?)"
+)
 CAUSE_LINES = (b"Caused by:", b"Suppressed:")
 BRIDGE = b"DV_WARM_STAGE_"
 
@@ -86,7 +92,7 @@ def dir_below(root, *children):
     return root
 
 
-def runtime_failure_proof(lines, exit_code, end_marker):
+def runtime_failure_proof(lines, exit_code, end_index):
     # Gradle separates the main error from the "* Try:" suggestions. A test failure
     # is the sole admissible cause; passing markers or XML alone cannot establish it.
     clean = [line.strip() for line in lines]
@@ -95,18 +101,20 @@ def runtime_failure_proof(lines, exit_code, end_marker):
     tasks = [i for i, line in enumerate(clean) if line.startswith(b"Execution failed for task ")]
     diagnostics = [i for i, line in enumerate(clean) if line.startswith(b"> There were failing tests.")]
     failed_task_rows = [line for line in clean if re.fullmatch(rb"> Task \S+ FAILED", line)]
+    footers = [i for i, line in enumerate(clean) if line.startswith(b"BUILD FAILED")]
     need(not any(line.startswith(CAUSE_LINES) for line in clean), "UNATTRIBUTED_GRADLE_CAUSE")
     if exit_code == 0:
-        need(not (failure_headers or what or tasks or diagnostics or failed_task_rows)
-             and not any(line.startswith(b"BUILD FAILED") for line in clean), "UNEXPECTED_GRADLE_FAILURE")
+        need(not (failure_headers or what or tasks or diagnostics or failed_task_rows or footers),
+             "UNEXPECTED_GRADLE_FAILURE")
         return
-    need(len(failure_headers) == len(what) == len(tasks) == len(diagnostics) == 1
+    need(len(failure_headers) == len(what) == len(tasks) == len(diagnostics) == len(footers) == 1
          and (not failed_task_rows or failed_task_rows == [b"> Task " + APP_TASK + b" FAILED"]),
          "GRADLE_FAILURE_STANZA_NOT_SOLE")
-    header, why, task, diagnostic = failure_headers[0], what[0], tasks[0], diagnostics[0]
-    need(clean.index(end_marker) < header < why < task < diagnostic
-         and clean[header] == BUILD_FAILURE and clean[task] == TEST_TASK_FAILURE
-         and clean[diagnostic].startswith(TEST_DIAGNOSTIC) and len(clean[diagnostic]) > len(TEST_DIAGNOSTIC),
+    header, why, task, diagnostic, footer = failure_headers[0], what[0], tasks[0], diagnostics[0], footers[0]
+    need(end_index < header < why < task < diagnostic < footer
+         and lines[header] == BUILD_FAILURE and lines[why] == WHAT_WENT_WRONG
+         and lines[task] == TEST_TASK_FAILURE and len(lines[diagnostic]) <= 8192
+         and LOCAL_HTML_REPORT.fullmatch(lines[diagnostic]) and FAILED_FOOTER.fullmatch(lines[footer]),
          "GRADLE_FAILURE_NOT_TEST_TASK")
     next_section = next((i for i in range(why + 1, len(clean))
                          if clean[i].startswith((b"* ", b"BUILD "))), len(clean))
@@ -121,9 +129,12 @@ def stage_proof(mode, path, *, exit_code=None):
     if mode == "offline":
         need(exit_code in (0, 1), "UNEXPECTED_RUNTIME_EXIT")
         end_marker = RUNTIME_END_OK if exit_code == 0 else RUNTIME_END_FAILED
-        markers = [line for line in lines if line.startswith((b"DV_WEATHER_CONSENT_", BRIDGE))]
-        need(markers == [OFFLINE, GRAPH, RUNTIME_BEGIN, end_marker], "OFFLINE_TEST_TASK_PROOF_MISSING")
-        runtime_failure_proof(lines, exit_code, end_marker)
+        # Discover padded aliases, but admit only one exact column-zero copy of each marker.
+        # Keep the actual raw line index so a padded earlier END cannot order the failure stanza.
+        markers = [(i, line) for i, line in enumerate(lines) if line.strip().startswith((b"DV_WEATHER_CONSENT_", BRIDGE))]
+        need([line for _, line in markers] == [OFFLINE, GRAPH, RUNTIME_BEGIN, end_marker],
+             "OFFLINE_TEST_TASK_PROOF_MISSING")
+        runtime_failure_proof(lines, exit_code, markers[-1][0])
         return
     test_row = APP_TASK + b" SKIPPED" if mode == "graph" else b"> Task " + APP_TASK
     wanted = [BRIDGE + v for v in (b"LAUNCH", b"NETNS_OK", b"FRONT_OK", b"GRADLE_ATTEMPT")]
@@ -162,6 +173,16 @@ def collect_class(path, class_name, expected_methods, attempt_ns):
     need(suite.tag == "testsuite" and suite.get("name") == class_name
          and all(x.tag in ("properties", "testcase", "system-out", "system-err") for x in suite),
          "UNEXPECTED_XML_SUITE")
+    counter_names = {"tests", "failures", "errors", "skipped"}
+    need(not any(counter_names.intersection(n.attrib) for n in suite.iter() if n is not suite),
+         "NESTED_XML_COUNTS")
+    for child in suite:
+        if child.tag == "properties":
+            need(all(prop.tag == "property" and len(prop) == 0 for prop in child),
+                 "MALFORMED_SUITE_METADATA")
+        elif child.tag != "testcase":
+            # Gradle output is text/CDATA; XML elements inside it cannot carry result or totals.
+            need(len(child) == 0, "MALFORMED_SUITE_METADATA")
     actual = {}
     red_witness = False
     rows = suite.findall("testcase")
@@ -171,7 +192,7 @@ def collect_class(path, class_name, expected_methods, attempt_ns):
              "TESTCASE_SET_MISMATCH")
         results = [n for n in row if n.tag in ("failure", "error", "skipped")]
         need(len(results) <= 1 and all(n.tag in ("failure", "error", "skipped", "system-out", "system-err")
-                                        for n in row), "MALFORMED_TESTCASE")
+                                       and len(n) == 0 for n in row), "MALFORMED_TESTCASE")
         result = results[0] if results else None
         actual[method] = {"failure": "FAIL", "error": "ERROR", "skipped": "SKIP"}.get(
             result.tag if result is not None else "", "PASS")
