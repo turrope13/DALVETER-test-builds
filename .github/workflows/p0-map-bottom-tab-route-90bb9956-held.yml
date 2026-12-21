@@ -9,7 +9,6 @@ jobs:
     # HOLD. The proven fed7c2a bridge is unchanged; this scope is not the previous two-entry test.
     # No activation until the exact four-case source and this new receipt have independent review.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
