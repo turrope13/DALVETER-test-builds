@@ -7,9 +7,9 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-c"
+BRANCH="p0-lint-exact-05c03303-20261221-d"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
-PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py")
+PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py","lint_warm_trace.py")
 
 def validate(text,files):
     d=yaml.load(text,Loader=yaml.BaseLoader)
@@ -63,7 +63,13 @@ def validate(text,files):
     assert "AndroidLintWorkAction$Companion" in files['lint-graph.init.gradle']
     assert "abortOnError.get()" in files['lint-graph.init.gradle']
     assert "returnValueInputFile" in files['lint-graph.init.gradle']
-    assert 'lint.warm.log' in run['graph'] and 'lint.runtime.log' in run['runtime']
+    assert '"$P0/runlint" warm >"$P0/lint.warm.log" 2>&1 || rc=$?' in run['graph']
+    assert 'lint_warm_trace.py" "$P0/lint.warm.log" "$rc"' in run['graph']
+    assert 'limit=960' in run['network']
+    assert steps[3]['timeout-minutes']=='19'
+    assert 'lint.runtime.log' in run['runtime']
+    assert 'DV_WARM_STAGE_GRAPH_OK' in files['lint-graph.init.gradle']
+    assert 'DV_WARM_STAGE_INPUTS_OK' in files['lint-graph.init.gradle']
     assert 'lint.exit' in run['runtime'] and 'verify_lint_receipt.py" arm' in run['runtime']
     assert 'integrity" after' in run['post'] and 'pkill' in run['post']
     assert 'lint_controller.py" attest' in run['verify'] and 'verify_lint_receipt.py" verify' in run['verify']

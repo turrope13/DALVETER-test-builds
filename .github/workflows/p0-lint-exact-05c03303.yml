@@ -2,7 +2,7 @@
 name: DALVETER exact offline Android Lint
 on:
   push:
-    branches: [p0-lint-exact-05c03303-20261221-c]
+    branches: [p0-lint-exact-05c03303-20261221-d]
 permissions: {}
 concurrency:
   group: dalveter-lint-05c03303-single
@@ -14,8 +14,8 @@ jobs:
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-c' &&
-      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-c' &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-d' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-d' &&
       github.event.created == true &&
       github.event.deleted == false &&
       github.event.forced == false &&
@@ -39,7 +39,7 @@ jobs:
           git init -q --bare "$w/controller.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
           [[ "$(git --git-dir="$w/controller.git" rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
-          for name in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py lint_warm_bridge.py; do
+          for name in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py lint_warm_bridge.py lint_warm_trace.py; do
             git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/$name" >"$w/$name"
           done
           cat >"$w/pin-lint" <<'DALVETER_PINS'
@@ -48,9 +48,10 @@ jobs:
           cd "$(dirname "$0")"
           sha256sum --check --status <<'PINNED'
           0e070965434709070257d2f3df25adb6fed1807dbbf3ada90b47b3b298f457ee  lint_controller.py
-          b8ab933804b5f1403503598c2acc3a149c1ad6ead4cbbdd328524550b5030ee1  lint-graph.init.gradle
+          78d6619e19a30080fdf6d4a2ca946ee825fbe66cbf93e6ef3e911f7aee340386  lint-graph.init.gradle
           79c16d7bb7f6a9fd72e650ff2bfce8948aac56bd16290b7ea1b69841f59a8c11  verify_lint_receipt.py
-          d40ab997dbfc6f57a52578f4d708ea98a8e08bb2c758063e5b505853a66be003  lint_warm_bridge.py
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          71aedc3adabd83da315185659f1a719029ed8adf5080af53c27e145d265c83ec  lint_warm_trace.py
           PINNED
           DALVETER_PINS
           chmod 755 "$w/pin-lint"
@@ -186,6 +187,7 @@ jobs:
           umask 077
           mode=$1
           [[ $# == 1 && ( "$mode" == warm || "$mode" == runtime ) ]]
+          if [[ "$mode" == warm ]]; then echo DV_WARM_STAGE_BEGIN; fi
           root=$(dirname "$0")
           cd "$root/src"
           args=(--no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I ../lint-graph.init.gradle :app:lintDebug)
@@ -194,9 +196,13 @@ jobs:
           [[ "$limit" =~ ^[0-9]+$ && "$limit" -ge 240 && "$limit" -le 3030 ]]
           set -o noclobber
           if [[ "$mode" == warm ]]; then
+              # Keep the inner deadline below the graph-step timeout so the
+              # sanitized receipt still runs even when warm-up takes too long.
+              if (( limit > 960 )); then limit=960; fi
               args+=(--dry-run)
               printf '%s\n' "${args[@]}" >"$root/warm.argv"
               python3 -I "$root/lint_controller.py" check-warm "$root"
+              echo DV_WARM_STAGE_ARGV_OK
               sudo timeout --kill-after=5s "${limit}s" /usr/bin/python3 -I "$root/lint_warm_bridge.py" launch "$(id -u)" "$(id -g)" \
                 "${shared[@]}" "$root/gradle-8.9/bin/gradle" \
                 "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=__DV_PORT__" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=__DV_PORT__" "${args[@]}"
@@ -223,8 +229,9 @@ jobs:
         run: |
           set -euo pipefail
           "$P0/pin-lint"
-          "$P0/runlint" warm >"$P0/lint.warm.log" 2>&1 || { echo 'lint_graph=BLOCKED'; exit 2; }
-          [[ "$(grep -Fxc 'DV_LINT_INPUT_RESOLUTION_READY' "$P0/lint.warm.log")" == 1 ]]
+          rc=0
+          "$P0/runlint" warm >"$P0/lint.warm.log" 2>&1 || rc=$?
+          python3 -I "$P0/lint_warm_trace.py" "$P0/lint.warm.log" "$rc"
           test ! -e "$P0/src/app/build/reports/lint-results-debug.xml"
           echo 'lint_graph=READY analysis_execution=NOT_RUN'
       - name: Verify clean pinned source and inputs after isolated warmup

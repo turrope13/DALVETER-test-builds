@@ -242,6 +242,7 @@ def stop(p):
 
 def isolate(fd,owner,group,hostns,port,command):
     net_fixture(hostns,port)
+    print("DV_WARM_STAGE_NETNS_OK",flush=True)
     # Start an unprivileged listener in the new network and PID scopes. The
     # already-connected anonymous broker channel goes only to that front.
     proxy=sp.Popen([*unpriv(owner,group),PY,"-I",THIS,"front",str(fd)],env=SAFE,
@@ -252,6 +253,7 @@ def isolate(fd,owner,group,hostns,port,command):
         line=proxy.stdout.readline(8)
         need(re.fullmatch(rb"[0-9]{1,5}\n",line) and 1024<=int(line)<=65535)
         p=int(line)
+        print("DV_WARM_STAGE_FRONT_OK",flush=True)
         launch=[]
         count=0
         for arg in command:
@@ -267,6 +269,7 @@ def isolate(fd,owner,group,hostns,port,command):
         stop(proxy)
 
 def supervise(proxy,launch):
+    print("DV_WARM_STAGE_GRADLE_ATTEMPT",flush=True)
     worker=sp.Popen(launch,env=SAFE,close_fds=True)
     try:
         import time
@@ -274,17 +277,20 @@ def supervise(proxy,launch):
             need(proxy.poll() is None)
             time.sleep(.05)
         if worker.returncode != 0: return worker.returncode
+        print("DV_WARM_STAGE_GRADLE_ZERO",flush=True)
         need(proxy.poll() is None)
         proxy.stdin.write(b"SEAL\n")
         proxy.stdin.flush()
         need(bool(select.select([proxy.stdout],[],[],5)[0]))
         need(proxy.stdout.readline(8)==b"SEALED\n" and proxy.wait(timeout=4)==0)
+        print("DV_WARM_STAGE_SEAL_OK",flush=True)
         return 0
     finally:
         stop(worker)
 
 def launch(owner,group,command):
     need(os.geteuid()==0 and int(os.environ.get("SUDO_UID","-1"))==owner and int(os.environ.get("SUDO_GID","-1"))==group)
+    print("DV_WARM_STAGE_LAUNCH",flush=True)
     hostns=os.readlink("/proc/self/ns/net")
     broker,front=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
     with socket.socket() as canary, broker, front:

@@ -8,6 +8,7 @@ def analyze = ':app:lintAnalyzeDebug'
 def report = ':app:lintReportDebug'
 
 gradle.settingsEvaluated { settings ->
+    if (mode == 'warm') println('DV_WARM_STAGE_SETTINGS_BEGIN')
     def m = 'https://maven-central.storage-download.googleapis.com/maven2'
     def g = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
     def urls = { rs ->
@@ -20,8 +21,10 @@ gradle.settingsEvaluated { settings ->
     if (!(a.contains(m) && b.contains(m) && g.any{a.contains(it)} && g.any{b.contains(it)})) {
         throw new GradleException('DALVETER repository configuration rejected')
     }
+    if (mode == 'warm') println('DV_WARM_STAGE_SETTINGS_OK')
 }
 gradle.taskGraph.whenReady { graph ->
+    if (mode == 'warm') println('DV_WARM_STAGE_GRAPH_BEGIN')
     def p = gradle.startParameter
     def tasks = graph.allTasks
     def paths = tasks*.path
@@ -35,10 +38,11 @@ gradle.taskGraph.whenReady { graph ->
     }
     if (mode == 'warm') {
         if (!p.dryRun || p.offline) throw new GradleException('DALVETER warm mode rejected')
+        println('DV_WARM_STAGE_GRAPH_OK')
         // Resolve the real graph's input collections, including AGP's nested
         // Lint tool classpath. Asking for File objects is not task execution.
         tasks.each { t -> t.inputs.files.files }
-        println('DV_LINT_INPUT_RESOLUTION_READY')
+        println('DV_WARM_STAGE_INPUTS_OK')
     } else if (p.dryRun || !p.offline) {
         throw new GradleException('DALVETER offline mode rejected')
     }
