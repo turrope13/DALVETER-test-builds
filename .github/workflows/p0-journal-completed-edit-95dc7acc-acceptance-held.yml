@@ -11,7 +11,6 @@ jobs:
     # New evidence only for the inline-fix candidate; do not rerun or grade 50718768403.
     # This controller still needs its own review and a fresh one-shot ref; UNKNOWN is not a diagnosis.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
