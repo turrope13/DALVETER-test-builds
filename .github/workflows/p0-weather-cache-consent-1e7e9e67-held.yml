@@ -1,0 +1,298 @@
+name: P0 isolated weather cache consent RED and GREEN on Robolectric API 34
+on:
+  push:
+    # One freshly created branch per reviewed controller. Never delete/recreate or reuse this name.
+    branches: [p0-weather-cache-consent-1e7e9e67-20261221-held1]
+permissions: {}
+jobs:
+  weather_consent:
+    # HOLD. This fake-provider cache-consent controller does not cover the weather GPS foreground regression.
+    # Independent review and a distinct future first-create activation are required.
+    if: >-
+      false &&
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
+      github.event.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.workflow_sha == github.sha &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 88
+    steps:
+      - name: Admit the exact public push and pin the controller
+        id: prepare
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_ref='refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1'
+          expected_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1'
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$expected_ref" && "$GITHUB_WORKFLOW_REF" == "$expected_workflow" && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          python3 -I - "$GITHUB_EVENT_PATH" "$expected_ref" "$GITHUB_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("weather_consent_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict) and type(repository.get("id")) is int
+              and repository["id"] == 1503109573 and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40 and event.get("after") == sys.argv[3]
+              and event.get("created") is True and event.get("deleted") is False and event.get("forced") is False
+          ):
+              raise SystemExit("weather_consent_provenance=REJECTED")
+          PROVENANCE
+          w=$(mktemp -d /tmp/p0-weather-cache-consent.XXXXXXXX)
+          chmod 755 "$w"
+          umask 077
+          echo "P0=$w" >> "$GITHUB_ENV"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/run_weather_cache_consent_arm.sh" > "$w/run_weather_cache_consent_arm.sh"
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/verify_weather_cache_consent.py" > "$w/verify_weather_cache_consent.py"
+          chmod 644 "$w/lint_warm_bridge.py"
+          chmod 755 "$w/run_weather_cache_consent_arm.sh"
+          cat > "$w/pin-weather-consent" <<'DALVETER_PINS'
+          #!/bin/bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          for file in lint_warm_bridge.py run_weather_cache_consent_arm.sh verify_weather_cache_consent.py; do
+            [[ -f "$file" && ! -L "$file" ]]
+          done
+          printf '%s  %s\n' 'b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770' lint_warm_bridge.py | sha256sum --check --status
+          printf '%s  %s\n' '791b4156b2d52bdd05bb4cd5e293110f52abb013c04d8e3cfcf37cf17ffa9ac7' run_weather_cache_consent_arm.sh | sha256sum --check --status
+          printf '%s  %s\n' '28ce9b996bd8c66741fc7d31e680dbf38d220bf7d7b312b86dd5b7ee12fe3af1' verify_weather_cache_consent.py | sha256sum --check --status
+          DALVETER_PINS
+          chmod 755 "$w/pin-weather-consent"
+          "$w/pin-weather-consent"
+          test -x /usr/bin/setpriv
+          test -x /usr/bin/unshare
+          test -x /usr/bin/python3
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          "$JAVA_HOME_17_X64/bin/javac" -version | grep -E '^javac 17([.]|$)'
+          test -s "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
+          cat > "$w/sdks.gradle" <<'GROOVY'
+          import org.gradle.api.tasks.testing.Test
+          import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def expectedMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+              def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+              def repoUrls = { repos ->
+                  repos.findAll { it instanceof MavenArtifactRepository }.collect {
+                      it.url.toString().replaceAll('/+$', '')
+                  }
+              }
+              def pluginUrls = repoUrls(settings.pluginManagement.repositories)
+              def dependencyUrls = repoUrls(settings.dependencyResolutionManagement.repositories)
+              def mirror = System.getenv('DALVETER_CI_MAVEN_MIRROR') == '1' &&
+                  pluginUrls.contains(expectedMirror) && dependencyUrls.contains(expectedMirror)
+              def google = officialGoogle.any { pluginUrls.contains(it) } &&
+                  officialGoogle.any { dependencyUrls.contains(it) }
+              println("repository_config central_mirror=" + mirror + " android_google_maven=" + google)
+              if (!mirror || !google) throw new GradleException('Expected approved repository configuration not active')
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects.each { p ->
+                  p.tasks.withType(Test).configureEach { t ->
+                      t.systemProperty('robolectric.offline', 'true')
+                      if (t.name == 'testDebugUnitTest') {
+                          t.forkEvery = 1L
+                          t.maxParallelForks = 1
+                          t.failFast = false
+                          t.ignoreFailures = false
+                          t.testLogging.showStandardStreams = false
+                          t.reports.junitXml.outputPerTestCase = false
+                          t.reports.junitXml.includeSystemOutLog.set(true)
+                      }
+                      t.systemProperty('robolectric.dependency.dir', System.getenv('DV_ROBOLECTRIC_DIR'))
+                  }
+              }
+          }
+          gradle.taskGraph.whenReady { graph ->
+              if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
+                  throw new GradleException('Only :app:testDebugUnitTest is admitted')
+              }
+              def task = graph.allTasks.find { it.path == ':app:testDebugUnitTest' }
+              def filter = task.filter
+              def expected = new File(System.getenv('DV_WEATHER_FILTERS')).readLines('UTF-8')
+              if (!(filter instanceof DefaultTestFilter) || expected.isEmpty() ||
+                  expected.size() != expected.toSet().size() ||
+                  !(expected.size() in [1, 12]) ||
+                  !expected.every { it ==~ /ru\.dikora\.app\.ui\.Weather[A-Za-z]+UiTest\.[a-z][A-Za-z]+/ } ||
+                  !filter.includePatterns.isEmpty() || !filter.excludePatterns.isEmpty() ||
+                  filter.commandLineIncludePatterns != expected.toSet() || !filter.failOnNoMatchingTests) {
+                  throw new GradleException('Exact allowlisted method filters required')
+              }
+              println('DV_WEATHER_CONSENT_EXACT_TEST_GRAPH')
+          }
+          GROOVY
+          chmod 644 "$w/sdks.gradle"
+          echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
+      - name: Verify the official Gradle 8.9 distribution
+        id: gradle
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          python3 - <<'PY'
+          import urllib.request as u, urllib.parse as p, time
+          class Guard(u.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  t=p.urlsplit(newurl)
+                  if t.scheme!="https" or t.hostname!="release-assets.githubusercontent.com" or t.port not in (443,None) or t.username or t.password:
+                      raise RuntimeError("unapproved_gradle_redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
+          try:
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f:
+                  limit=160*1024*1024
+                  deadline=time.monotonic()+120
+                  if r.status != 200: raise RuntimeError("gradle_http")
+                  written=0
+                  while True:
+                      buf=r.read(1024*1024)
+                      if not buf: break
+                      written+=len(buf)
+                      if written>limit or time.monotonic()>deadline: raise RuntimeError("gradle_download_bound")
+                      f.write(buf)
+          except Exception:
+              raise SystemExit("gradle_distribution_download_failed")
+          PY
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+          # The validated archive is the authority for the extracted distribution.
+          (cd gradle-8.9 && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > gradle-files.lock
+          chmod -R a-w gradle-8.9
+      - name: Prepare only the two verified Robolectric runtime JARs
+        id: robo
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          mkdir sdks
+          git init -q --bare "$P0/lock-source.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s \
+            git --git-dir="$P0/lock-source.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git 16963715bcba8b2b393991e0fe1822e4e4c64341
+          [[ "$(git --git-dir="$P0/lock-source.git" rev-parse --verify FETCH_HEAD)" == '16963715bcba8b2b393991e0fe1822e4e4c64341' ]]
+          [[ "$(git --git-dir="$P0/lock-source.git" rev-parse --verify 'FETCH_HEAD^{tree}')" == '0e192d6618e4d575d51718b78df4182880806fc6' ]]
+          [[ "$(git --git-dir="$P0/lock-source.git" rev-parse --verify 'FETCH_HEAD:scripts/diagnostic/robolectric-lock.json')" == '2c21fe28cb4b247bb0f49a2387386541f857ff60' ]]
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/lock-source.git" show '16963715bcba8b2b393991e0fe1822e4e4c64341:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
+          fetch_sdk() {
+            local api=$1 version=$2 file pin host part url status rc verdict
+            file="android-all-instrumented-$version.jar"
+            if ! pin=$(jq -er --arg n "$file" '.[$n]' "$P0/robo-lock.json") || [[ ! "$pin" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "robo_sdk_api=$api pin=INVALID"
+              return 1
+            fi
+            for host in maven-central.storage-download.googleapis.com; do
+              part=$(mktemp sdks/.pending.XXXXXXXX) || return 1
+              url="https://$host/maven2/org/robolectric/android-all-instrumented/$version/$file"
+              rc=0
+              status=$(curl --disable --noproxy '*' --proto '=https' --tlsv1.2 --max-redirs 0 --retry 0 --silent --connect-timeout 12 --max-time 100 --max-filesize 400000000 --output "$part" --write-out '%{http_code}' "$url" 2>/dev/null) || rc=$?
+              [[ "$status" =~ ^[0-9]{3}$ ]] || status=000
+              verdict=NOT_CHECKED
+              if [[ "$rc" == 0 && "$status" == 200 ]]; then
+                if printf '%s  %s\n' "$pin" "$part" | sha512sum -c --status; then
+                  if chmod 644 "$part" && mv -- "$part" "sdks/$file"; then
+                    echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=VERIFIED hash=$pin"
+                    return 0
+                  fi
+                  verdict=LOCAL_PROMOTION_FAILED
+                else
+                  verdict=MISMATCH
+                fi
+              elif [[ "$status" == 3[0-9][0-9] ]]; then
+                verdict=REDIRECT_REJECTED
+              fi
+              echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=$verdict"
+              unlink -- "$part" || return 1
+            done
+            echo "robo_sdk_api=$api result=NO_VERIFIED_MIRROR_JAR"
+            return 1
+          }
+          required=0
+          extra=0
+          if fetch_sdk 34 14-robolectric-10818077-i7; then required=$((required+1)); fi
+          if fetch_sdk 35 15-robolectric-12650502-i7; then required=$((required+1)); fi
+          echo 'robo_sdk_optional=NOT_PROBED_OUTSIDE_PINNED_SCOPE'
+          echo "robo_sha512_verified_required=$required/2 robo_sha512_verified_optional=$extra/2"
+          if [[ "$required" != 2 ]]; then
+            echo 'robo_stage=BLOCKED_REQUIRED_JARS_NOT_VERIFIED'
+            exit 1
+          fi
+          echo 'robo_stage=REQUIRED_JARS_VERIFIED'
+          (
+            cd sdks
+            for file in android-all-instrumented-14-robolectric-10818077-i7.jar android-all-instrumented-15-robolectric-12650502-i7.jar; do
+              printf '%s  %s\n' "$(jq -er --arg n "$file" '.[$n]' "$P0/robo-lock.json")" "$file"
+            done
+          ) > "$P0/robo-files.lock"
+          (cd sdks && sha512sum --check --status "$P0/robo-files.lock")
+          chmod -R a-w sdks
+      - name: Run the single exact expected RED on its own offline checkout
+        id: red
+        timeout-minutes: 37
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/pin-weather-consent"
+          "$P0/run_weather_cache_consent_arm.sh" "$P0" RED
+      - name: Run all 12 GREEN selectors on a different offline checkout
+        id: green
+        timeout-minutes: 37
+        if: success() && steps.red.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/pin-weather-consent"
+          "$P0/run_weather_cache_consent_arm.sh" "$P0" GREEN
+      - name: Report the bounded pair verdict without uploading evidence
+        id: pair
+        timeout-minutes: 1
+        if: always() && !cancelled()
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          GRADLE: ${{ steps.gradle.outcome }}
+          ROBO: ${{ steps.robo.outcome }}
+          RED: ${{ steps.red.outcome }}
+          GREEN: ${{ steps.green.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'weather_consent_pair stages: prepare=%s gradle=%s robo=%s red=%s green=%s\n' "$PREP" "$GRADLE" "$ROBO" "$RED" "$GREEN"
+          if [[ "$PREP" == success && "$GRADLE" == success && "$ROBO" == success && "$RED" == success && "$GREEN" == success ]]; then
+            [[ -n "${P0:-}" && -f "$P0/RED/receipt-accepted" && ! -L "$P0/RED/receipt-accepted" && -f "$P0/GREEN/receipt-accepted" && ! -L "$P0/GREEN/receipt-accepted" ]]
+            "$P0/pin-weather-consent"
+            echo 'weather_cache_consent_pair=PASS expected_red=OBSERVED green=12/12'
+          else
+            echo 'weather_cache_consent_pair=NOT_ACCEPTED see_per_arm_verdict'
+            exit 2
+          fi
