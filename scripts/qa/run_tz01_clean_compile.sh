@@ -1,5 +1,7 @@
 #!/bin/bash
 # Entry point is the guarded GitHub job. Never run this controller outside it.
+# Raw shell and descendant stderr is never public, including failures opening logs.
+exec 2>/dev/null || exit 2
 set -euo pipefail
 umask 077
 export PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C.UTF-8
@@ -97,7 +99,7 @@ worker_paths() {
     [[ $# -ge 1 ]] || return 2
     if ! uid=$(/usr/bin/id -u "$user") || ! gid=$(/usr/bin/id -g "$user") ||
         [[ ! "$uid" =~ ^[1-9][0-9]*$ || ! "$gid" =~ ^[1-9][0-9]*$ ]]; then
-        printf '%s\n' 'tz01_worker_guard=BLOCKED code=WORKER_IDENTITY' >&2
+        printf '%s\n' 'tz01_worker_guard=BLOCKED code=WORKER_IDENTITY'
         return 2
     fi
     # Invert access tests only inside the authenticated worker. A sudo/setpriv
@@ -127,7 +129,7 @@ worker_paths() {
         74) reason=QUARANTINE_TRAVERSABLE ;;
         *) reason=WORKER_EXECUTION ;;
     esac
-    printf 'tz01_worker_guard=BLOCKED code=%s\n' "$reason" >&2
+    printf 'tz01_worker_guard=BLOCKED code=%s\n' "$reason"
     return 2
 }
 pin_inputs() {
