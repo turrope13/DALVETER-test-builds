@@ -1,7 +1,7 @@
 name: P0 isolated weather favorite and late GPS JVM evidence
 on:
   push:
-    branches: [p0-weather-gps-favorite-exact-20261221-0310]
+    branches: [p0-weather-gps-favorite-milestones-20261221-04a]
 permissions: {}
 jobs:
   map:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=17987b799bf1c6396579e925bcd78fbd829c5a3c
-          tree=0c5eae59a1cd34cf9952fe0c8e6db7e6528aacc1
+          sha=24e2ab68209337c74fe4af9896ab44dfd20468a8
+          tree=7ae01292e46fbdd77abe506f376f58d9e43060d6
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=17987b799bf1c6396579e925bcd78fbd829c5a3c
+          sha=24e2ab68209337c74fe4af9896ab44dfd20468a8
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '17987b799bf1c6396579e925bcd78fbd829c5a3c:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '24e2ab68209337c74fe4af9896ab44dfd20468a8:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -319,6 +319,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          j="$P0/src/app/build/test-results/testDebugUnitTest"
+          [[ ! -e "$j" && ! -L "$j" ]]
           touch "$P0/started"
           set +e
           "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsFavoriteSelectionUiTest.lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast --rerun >"$P0/test.log" 2>&1
@@ -563,28 +565,48 @@ jobs:
           METHOD = "lateValidFixDoesNotReplaceNewerExplicitFavoriteAndItsCachedForecast"
           SUITES = {SUITE: [METHOD]}
 
-          def direct_favorite_miss(failure):
-              # Compose 1.7.6 / Gradle 8.9, pinned fixture. Never emit wire text.
-              kind = "java.lang.AssertionError"
-              header = (kind + ": Failed: assertExists.\n"
-                        "Reason: Expected exactly '1' node but could not find any node that satisfies: "
-                        "((Text + EditableText contains 'Тестовый посёлок Б' (ignoreCase: false)) && (OnClick is defined))\n")
-              if failure.tag != "failure" or failure.attrib != {"message":header, "type":kind} or len(failure):
-                  return False
-              body = failure.text or ""
-              if len(body) > 65536 or not body.startswith(header + "\n") or not body.endswith("\n"):
-                  return False
-              frames = body[len(header) + 1:-1].split("\n")
-              if not 6 <= len(frames) <= 512 or any(
-                  not re.fullmatch(r"\tat [^\s()]+\([^\r\n()]*\)", frame) for frame in frames
-              ):
-                  return False
-              interaction = "\tat androidx.compose.ui.test.SemanticsNodeInteraction."
-              expected = [interaction + method + "(SemanticsNodeInteraction.kt:" + str(line) + ")"
-                          for method, line in (("fetchOneOrThrow",178), ("fetchOneOrThrow$default",150),
-                                               ("assertExists",125), ("assertExists$default",124))]
-              expected.append("\tat " + SUITE + "." + METHOD + "(WeatherGpsFavoriteSelectionUiTest.kt:118)")
-              return frames[:5] == expected and sum(SUITE in frame for frame in frames) == 1
+          WITNESS_TYPE = "ru.dikora.app.ui.WeatherGpsMilestoneFailure"
+          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_GPS_V1:"
+          WITNESS_PAIRS = [
+              "ACTIVITY:START",
+              "GPS_SETUP:ACTIVITY",
+              "REPOSITORY:GPS_SETUP",
+              "CONTENT:REPOSITORY",
+              "PREVIOUS_CACHE:CONTENT",
+              "REQUEST_CLICK:PREVIOUS_CACHE",
+              "LISTENER_READY:REQUEST_CLICK",
+              "MENU_OPEN:LISTENER_READY",
+              "MENU_B_PRESENT:MENU_OPEN",
+              "MENU_B_CLICK:MENU_B_PRESENT",
+              "PRE_B_CACHE:MENU_B_CLICK",
+              "PRE_A_CACHE_ABSENT:PRE_B_CACHE",
+              "PRE_B_ROW:PRE_A_CACHE_ABSENT",
+              "PRE_B_FAVORITE:PRE_B_ROW",
+              "PRE_B_RECENCY:PRE_B_FAVORITE",
+              "PRE_LOCATION_COUNT:PRE_B_RECENCY",
+              "PRE_LISTENER_COUNT:PRE_LOCATION_COUNT",
+              "FIX_DELIVER:PRE_LISTENER_COUNT",
+              "C_STORED:FIX_DELIVER",
+              "POST_REQUEST_PRESENT:C_STORED",
+              "POST_REQUEST_ENABLED:POST_REQUEST_PRESENT",
+              "POST_LISTENER_CLEARED:POST_REQUEST_ENABLED",
+              "POST_CACHES_UNCHANGED:POST_LISTENER_CLEARED",
+              "POST_B_ROW_UNCHANGED:POST_CACHES_UNCHANGED",
+              "FINAL_B_QUERY:POST_B_ROW_UNCHANGED",
+              "FINAL_B_MISSING:POST_B_ROW_UNCHANGED",
+              "FINAL_B_MULTIPLE:POST_B_ROW_UNCHANGED",
+              "FINAL_B_CACHE:FINAL_B_UNIQUE",
+              "FINAL_A_CACHE_ABSENT:FINAL_B_CACHE",
+              "FINAL_CURRENT_ABSENT:FINAL_A_CACHE_ABSENT"
+          ]
+
+          def weather_phase(failure):
+              if failure.tag != "failure" or set(failure.attrib) != {"message","type"} or len(failure):
+                  return None
+              if failure.get("type") != WITNESS_TYPE:
+                  return None
+              message = failure.get("message")
+              return next((pair for pair in WITNESS_PAIRS if message == WITNESS_PREFIX + pair), None)
           STAGES = {
               "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
               "NETWORK":"allowlist_setup","GRAPH":"graph","ROBO":"verified_robolectric_sdks",
@@ -592,7 +614,7 @@ jobs:
           }
           LIMIT = 4 * 1024 * 1024
           
-          def inspect(directory, started, suite, cases, direct_misses):
+          def inspect(directory, started, suite, cases, phase_witnesses):
               filename = "TEST-" + suite + ".xml"
               if any(p.is_symlink() for p in (directory, *directory.parents)):
                   return "UNSAFE_PATH", {}, None
@@ -643,8 +665,10 @@ jobs:
                   if len(sub) > 1 or any(len(c) for c in sub):
                       return "INVALID_XML", {}, None
                   states[name] = markers[sub[0].tag] if sub else "PASS"
-                  if sub and direct_favorite_miss(sub[0]):
-                      direct_misses.append(name)
+                  if sub:
+                      witness = weather_phase(sub[0])
+                      if witness is not None:
+                          phase_witnesses.append((name,witness))
               if set(states) != set(cases):
                   return "CASE_SET_MISMATCH", {}, None
               totals = Counter(states.values())
@@ -674,7 +698,7 @@ jobs:
                   print(f"{label}={raw if raw in ('success','failure','cancelled','skipped') and not (key=='TEST_STAGE' and raw=='skipped') else 'not_run'}")
               p = pathlib.Path(os.environ.get("P0") or "/tmp/combined-jvm-missing")
               state, rc, reports, statuses = "NOT_STARTED", None, [], {}
-              direct_misses = []
+              phase_witnesses = []
               stamp, exitfile = p / "started", p / "exit"
               if stamp.is_file() and not exitfile.is_file():
                   state = "STARTED_NO_EXIT"
@@ -701,7 +725,7 @@ jobs:
                           else:
                               state = "EXACT"
                               for suite, cases in SUITES.items():
-                                  seen, fixed, digest = inspect(d, stamp.stat().st_mtime_ns, suite, cases, direct_misses)
+                                  seen, fixed, digest = inspect(d, stamp.stat().st_mtime_ns, suite, cases, phase_witnesses)
                                   item = {"suite":suite,"state":seen,"cases":fixed}
                                   if digest is not None:
                                       item["sha256"] = digest
@@ -714,15 +738,20 @@ jobs:
               if state == "EXACT" and (len(reports) != 1 or
                   [len(entry["cases"]) for entry in reports] != [1] or len(statuses) != 1):
                   state = "MANIFEST_REJECTED"
+              if state == "EXACT":
+                  has_failure = any(v in ("FAIL","ERROR") for v in statuses.values())
+                  if rc != (1 if has_failure else 0):
+                      state = "REPORT_EXIT_MISMATCH"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"weather_gps_favorite_exact_one","status":status,"state":state,
+              receipt = {"scope":"weather_gps_favorite_milestones_one","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
               if (state == "EXACT" and status == "FAIL" and rc == 1 and
-                  statuses == {(SUITE,METHOD):"FAIL"} and direct_misses == [METHOD]):
-                  receipt["failure_category"] = "FAVORITE_BUTTON_MISSING_AFTER_ACCEPTED_GPS_LINE_118"
+                  statuses == {(SUITE,METHOD):"FAIL"} and len(phase_witnesses) == 1 and
+                  phase_witnesses[0][0] == METHOD):
+                  receipt["failure_phase"] = phase_witnesses[0][1]
               print(json.dumps(receipt, sort_keys=True))
               if code != 0:
                   stage = next((name for key,name in STAGES.items() if os.environ.get(key) == "failure"), None)
