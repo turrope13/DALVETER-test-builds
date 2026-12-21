@@ -1,0 +1,904 @@
+# Detached draft, never attach or run automatically.
+# Only an independently authorized first normal push of the named branch can qualify.
+# Do not pre-create, delete/recreate, or reuse that branch.
+# Sourced from c42626968874e292ff0c6422eb753e4059a2251a; scope is discovery only.
+name: DALVETER exact full Gradle JUnit discovery only
+on:
+  push:
+    branches: [p0-full-junit-discovery-05c03303-20261221-a]
+permissions: {}
+concurrency:
+  group: dalveter-full-junit-discovery-05c03303-single
+  cancel-in-progress: false
+jobs:
+  discover:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/p0-full-junit-discovery-05c03303-20261221-a' &&
+      github.event.ref == 'refs/heads/p0-full-junit-discovery-05c03303-20261221-a' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Verify the fixed public tree, no preexisting APK/AAB, and preinstalled Android and Java
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          w=$(mktemp -d /tmp/dalveter-discovery.XXXXXXXX)
+          umask 022
+          chmod 755 "$w"
+          echo "P0=$w" >> "$GITHUB_ENV"
+          # Byte-identical verifier from test-builds 21f260e71bd8233f1520403f99d24e9d09154acb.
+          cat >"$w/verify_full_discovery.py" <<'DALVETER_DISCOVERY_VERIFIER'
+          #!/usr/bin/env python3
+          r"""Stand-alone comparison of offline Gradle 8.9/JUnit4 *discovery* XML to source.
+          Not a workflow, test runner or release verdict. Requires an isolated trusted
+          c4262696-derived controller with the same restricted identity/HTTPS/graph/
+          no-packaging checks, three integrity checks and no changes to app SHA/tree.
+          Before discovery move the warm XML + binary to a different directory.
+          python3 -I verify_full_discovery.py arm "$P0"
+          In the trusted, unfiltered, offline-network-namespace stage, use one argv array:
+            args=(offline :app:testDebugUnitTest --test-dry-run --rerun)
+            printf '%s\n' "${args[@]}" > "$P0/discovery.argv"
+            "$P0/rungradle" "${args[@]}" >"$P0/discovery.log" 2>&1
+          Capture the actual exit status (even on failure) in $P0/discovery.exit.
+          After the walk-back integrity check run:
+            python3 -I verify_full_discovery.py verify "$P0"
+          Provide actual controller outcomes PREP INPUTS NETWORK GRAPH ROBO WARM
+          PRE_OFFLINE DISCOVERY_STAGE and POST_INTEGRITY (as in the prior controller).
+          The original controller is NOT itself a full discovery run. argv, timestamps
+          and stage outcomes are not attestation against a dishonest controller.
+          Only synthetic tests: python3 -I verify_full_discovery.py selftest
+          Never publish raw XML, Gradle logs, stdout/stderr or machine paths.
+          """
+          import collections
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import stat
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+          
+          SHA = "05c0330391ef45344b68a03723e17f6c64519d4b"
+          TREE = "d68270d317d5017e9fe4df666e783313a97fa1cd"
+          LOCK = (
+              "362c439d87c38b9a7c4a3440695d4e54f7437dae4e4ffa54bb8e3ec65bee553b",
+              "dd65d117cf48bc0d7682d3bb9f78bfea561ee1d8c57b0481ebfa29bbfc37bf99",
+              "1522256e2acf6870d3918a57c9fe54ec2ddb871e378f28ef1b0cfdf24e9ab02a",
+          )
+          STAGES = "PREP INPUTS NETWORK GRAPH ROBO WARM PRE_OFFLINE DISCOVERY_STAGE".split()
+          ARGV = b"offline\n:app:testDebugUnitTest\n--test-dry-run\n--rerun\n"
+          MARK = (SHA+"\n"+TREE+"\nfull-junit4-descriptions-only-v1\n").encode()
+          JROOT = Path("src/app/build/test-results/testDebugUnitTest")
+          SROOT = Path("src/app/src/test/java")
+          IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
+          FQ = IDENT + r"(?:\."+IDENT+r")+"
+          FLAGS = re.ASCII
+          
+          class Rejected(ValueError):
+              pass
+          
+          def need(ok, code):
+              if not ok:
+                  raise Rejected(code)
+          
+          def digest(names):
+              return hashlib.sha256(("\n".join(sorted(names))+"\n").encode("utf-8")).hexdigest()
+          
+          def safe(p):
+              need(".." not in p.parts and not any(q.is_symlink() for q in (p,*p.parents)), "UNSAFE_PATH")
+          
+          def read(p, limit, since=None):
+              safe(p)
+              with os.fdopen(os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+                  x = os.fstat(f.fileno())
+                  need(stat.S_ISREG(x.st_mode) and x.st_nlink == 1 and 0 <= x.st_size <= limit, "UNSAFE_FILE")
+                  need(since is None or x.st_mtime_ns >= since, "STALE_EVIDENCE")
+                  b = f.read(limit+1)
+                  y = os.fstat(f.fileno())
+                  need(len(b) == x.st_size and (x.st_mtime_ns,x.st_ctime_ns) == (y.st_mtime_ns,y.st_ctime_ns), "CHANGED_FILE")
+                  return b
+          
+          def sdk_list(decl):
+              hit = re.findall(r"@Config\(([^)]*)\)", decl)
+              raw = [m.group(1) for chunk in hit for m in [re.search(r"\bsdk\s*=\s*(\[[^]]+\]|\d+)", chunk)] if m]
+              need(len(raw) <= 1, "AMBIGUOUS_SDK")
+              if not raw:
+                  return ()
+              ids = tuple(map(int, re.findall(r"\d+",raw[0])))
+              need(ids and ids == tuple(sorted(set(ids))) and set(ids) <= {26,27,34,35}, "UNKNOWN_SDK")
+              return ids
+          
+          def source_file(name, s):
+              tests = list(re.finditer(r"(?m)^[ \t]*@Test\b", s))
+              if not tests:
+                  return None
+              pkg = re.search(r"(?m)^package\s+("+FQ+r")\s*;?", s)
+              cls = re.search(r"\bclass\s+"+re.escape(name)+r"\b",s)
+              need(pkg and cls and cls.start() < tests[0].start(), "UNKNOWN_SOURCE_CLASS")
+              prefix = s[:cls.start()]
+              robo = re.search(r"@RunWith\(RobolectricTestRunner(?:::class|\.class)\)",prefix) is not None
+              defaults = sdk_list(prefix)
+              need(bool(defaults) == robo, "UNKNOWN_RUNNER_CONFIGURATION")
+              fq = pkg.group(1)+"."+name
+              methods = {}
+              for i,test in enumerate(tests):
+                  between = s[test.end():tests[i+1].start() if i+1<len(tests) else len(s)]
+                  match = re.search(r"(?:\bfun\s+|\bpublic\s+void\s+)("+IDENT+r")\s*\(",between,FLAGS)
+                  need(match and match.start()<350 and match.group(1) not in methods, "UNKNOWN_OR_DUPLICATE_SOURCE_METHOD")
+                  methods[match.group(1)] = sdk_list(between[:match.start()]) or defaults
+              return fq,methods
+          
+          def source_roster(rows):
+              byclass,base,expanded,apis = {},set(),set(),collections.Counter()
+              robo_classes=robo_methods=0
+              for name,s in rows:
+                  item=source_file(name,s)
+                  if item is None:
+                      continue
+                  fq,methods=item
+                  need(fq not in byclass, "DUPLICATE_SOURCE_CLASS")
+                  byclass[fq]=set()
+                  has_sdk=False
+                  for method,sdks in methods.items():
+                      base.add(fq+"#"+method)
+                      if sdks:
+                          has_sdk=True
+                          robo_methods+=1
+                          apis.update(sdks)
+                      names=[method+"["+str(n)+"]" for n in sdks[:-1]]+[method]
+                      byclass[fq].update(names)
+                      expanded.update(fq+"#"+n for n in names)
+                  robo_classes+=int(has_sdk)
+              need((len(byclass),len(base),len(expanded),robo_classes,robo_methods)==(349,1816,1819,193,1085)
+                   and apis=={26:4,27:1,34:1080,35:3}, "SOURCE_COUNTS_DRIFT")
+              need(any(fq.endswith(".MapsforgeSyntheticRasterTest") for fq in byclass),"MISSING_JAVA_SOURCE")
+              need((digest(byclass),digest(base),digest(expanded))==LOCK, "SOURCE_DIGEST_DRIFT")
+              return byclass
+          
+          def sources(where):
+              safe(where)
+              for folder,dirs,files in os.walk(where,followlinks=False):
+                  for d in dirs:
+                      safe(Path(folder,d))
+                  for f in files:
+                      p=Path(folder,f)
+                      if p.suffix in (".kt",".java"):
+                          yield p.stem,read(p,2*1024*1024).decode("utf-8")
+          
+          def inspect(fq,data,expected):
+              need(len(data)<=2*1024*1024 and b"\x00" not in data and b"<!DOCTYPE" not in data.upper()
+                   and b"<!ENTITY" not in data.upper(),"UNSAFE_XML")
+              root=ET.fromstring(data.decode("utf-8"))
+              need(root.tag=="testsuite" and root.get("name")==fq,"SUITE_IDENTITY")
+              need(set(root.attrib)<={"name","tests","skipped","failures","errors","timestamp","hostname","time"},"UNKNOWN_SUITE_ATTRIBUTE")
+              seen=set()
+              meta=set()
+              for c in root:
+                  if c.tag in ("properties","system-out","system-err"):
+                      need(c.tag not in meta and len(c)==0, "UNKNOWN_SUITE_METADATA")
+                      meta.add(c.tag)
+                      continue
+                  need(c.tag=="testcase","UNKNOWN_SUITE_ELEMENT")
+                  need(set(c.attrib)<={"name","classname","time"},"UNKNOWN_CASE_ATTRIBUTE")
+                  name=c.get("name","")
+                  need(c.get("classname")==fq,"CASE_CLASS_MISMATCH")
+                  need(name not in ("initializationError","executionError","classMethod"),"RUNNER_INITIALIZATION_ERROR")
+                  need(name in expected,"UNKNOWN_DESCRIPTION")
+                  need(name not in seen,"DUPLICATE_DESCRIPTION")
+                  need(len(c)==1 and c[0].tag=="skipped" and not c[0].attrib and len(c[0])==0
+                       and not (c[0].text or "").strip() and not (c.text or "").strip()
+                       and not (c[0].tail or "").strip(), "NOT_DRY_RUN_LEAF")
+                  seen.add(name)
+              need(seen==expected and seen,"MISSING_DESCRIPTION")
+              need(all(root.get(k)==str(v) for k,v in {"tests":len(seen),"skipped":len(seen),"failures":0,"errors":0}.items()),
+                   "SUITE_TOTALS_MISMATCH")
+              return seen
+          
+          def scan(entries,expected):
+              # entries are (suite FQCN, XML bytes), from direct regular TEST-*.xml only.
+              classes,methods,leaves=set(),set(),set()
+              for suite,xml in entries:
+                  need(suite in expected,"UNKNOWN_SUITE")
+                  need(suite not in classes,"DUPLICATE_SUITE")
+                  classes.add(suite)
+                  for name in inspect(suite,xml,expected[suite]):
+                      leaves.add(suite+"#"+name)
+                      methods.add(suite+"#"+re.sub(r"\[(?:26|27|34|35)\]$","",name))
+              need(classes==set(expected),"MISSING_XML")
+              return classes,methods,leaves
+          
+          def reports(d,start):
+              safe(d)
+              need(d.is_dir(),"MISSING_XML")
+              for p in d.iterdir():
+                  safe(p)
+                  if p.name=="binary" and p.is_dir():
+                      continue
+                  m=re.fullmatch(r"TEST-("+FQ+r")\.xml",p.name,FLAGS)
+                  need(m is not None,"UNKNOWN_REPORT_FILE")
+                  yield m.group(1),read(p,2*1024*1024,start)
+          
+          def pinned(p):
+              meta=p/"meta.git"
+              safe(meta)
+              cmd=["/usr/bin/git","--no-optional-locks","--git-dir="+str(meta),"-c","safe.directory="+str(meta),"rev-parse","HEAD","HEAD^{tree}"]
+              r=subprocess.run(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,check=False,
+                               timeout=15,env={"PATH":"/usr/bin:/bin","LC_ALL":"C","GIT_CONFIG_NOSYSTEM":"1",
+                               "GIT_CONFIG_GLOBAL":"/dev/null","GIT_ALLOW_PROTOCOL":"","GIT_TERMINAL_PROMPT":"0","GIT_NO_LAZY_FETCH":"1"})
+              need(r.returncode==0 and r.stdout==(SHA+"\n"+TREE+"\n").encode(),"WRONG_APP_SHA_OR_TREE")
+          
+          def arm(p):
+              safe(p)
+              pinned(p)
+              d=p/JROOT
+              safe(d)
+              need(not d.exists() or (d.is_dir() and not any(d.iterdir())), "STALE_DISCOVERY_DIRECTORY")
+              for name in ("discovery.argv","discovery.exit","discovery.started"):
+                  q=p/name
+                  safe(q)
+                  need(not q.exists(),"NOT_FIRST_DISCOVERY_ATTEMPT")
+              with (p/"discovery.started").open("xb") as f:
+                  f.write(MARK)
+              return {"state":"ARMED","coverage":"NOT_RUN"}
+          
+          def verify(p):
+              safe(p)
+              need(all(os.getenv(k)=="success" for k in STAGES) and os.getenv("POST_INTEGRITY")=="YES","PREREQUISITE_REJECTED")
+              pinned(p)
+              for name in ("integrity-before-ok","integrity-pre-offline-ok"):
+                  read(p/name,0)
+              stamp=p/"discovery.started"
+              need(read(stamp,200)==MARK,"MISSING_ARM")
+              t=stamp.stat().st_mtime_ns
+              need(read(p/"discovery.argv",200,t)==ARGV,"UNEXPECTED_GRADLE_ARGUMENTS")
+              need(read(p/"discovery.exit",8,t) in (b"0",b"0\n"),"DISCOVERY_NONZERO")
+              exp=source_roster(sources(p/SROOT))
+              groups=scan(reports(p/JROOT,t),exp)
+              hashes=tuple(map(digest,groups))
+              need(hashes==LOCK,"DISCOVERY_DIGEST_DRIFT")
+              return {"state":"DISCOVERY_MATCHES_SOURCE_PREDICTION","app_sha":SHA,"app_tree":TREE,
+                      "classes":len(groups[0]),"source_methods":len(groups[1]),"descriptions":len(groups[2]),
+                      "class_method_description_sha256":hashes,"test_result":"NOT_RUN",
+                      "test_bodies_executed_by_dry_runner":0}
+          
+          def selftest():
+              from xml.sax.saxutils import quoteattr
+              x="sample.AlphaTest"; y="sample.BetaTest"
+              exp={x:{"one","one[26]"},y:{"two"}}
+              def xml(s,names):
+                  b="".join('<testcase classname='+quoteattr(s)+' name='+quoteattr(n)+'><skipped/></testcase>' for n in names)
+                  return ('<testsuite name='+quoteattr(s)+' tests="%s" skipped="%s" failures="0" errors="0">'%(len(names),len(names))
+                          +'<properties/>'+b+'<system-out/><system-err/></testsuite>').encode()
+              a=xml(x,["one","one[26]"]); b=xml(y,["two"])
+              groups=scan([(y,b),(x,a)],exp)
+              need(groups==({x,y},{x+"#one",y+"#two"},{x+"#one",x+"#one[26]",y+"#two"}),"SELFTEST_POSITIVE")
+              probes=[
+                  ([(x,a)],"MISSING_XML"), ([(x,a),(x,a)],"DUPLICATE_SUITE"),
+                  ([("sample.Other",a)],"UNKNOWN_SUITE"), ([(x,b)],"SUITE_IDENTITY"),
+                  ([(x,xml(x,["one","one"]))],"DUPLICATE_DESCRIPTION"),
+                  ([(x,xml(x,["one"]))],"MISSING_DESCRIPTION"),
+                  ([(x,xml(x,["one","bogus"]))],"UNKNOWN_DESCRIPTION"),
+                  ([(x,xml(x,["initializationError"]))],"RUNNER_INITIALIZATION_ERROR"),
+                  ([(x,a.replace(b"<skipped/>",b""))],"NOT_DRY_RUN_LEAF"),
+                  ([(x,a.replace(b"<skipped/>",b"<failure/>"))],"NOT_DRY_RUN_LEAF"),
+                  ([(x,a.replace(b"<skipped/>",b"<error/>"))],"NOT_DRY_RUN_LEAF"),
+                  ([(x,a.replace(b"<skipped/>",b"<other><skipped/></other>"))],"NOT_DRY_RUN_LEAF"),
+                  ([(x,a.replace(b'<properties/>',b'<properties><testcase/></properties>'))],"UNKNOWN_SUITE_METADATA"),
+                  ([(x,a.replace(b'skipped="2"',b'skipped="1"'))],"SUITE_TOTALS_MISMATCH"),
+                  ([(x,a.replace(b'classname="sample.AlphaTest"',b'classname="sample.Wrong"'))],"CASE_CLASS_MISMATCH"),
+                  ([(x,b"<!DOCTYPE a>"+a)],"UNSAFE_XML"),
+                  ([(x,a.replace(b"<testcase ",b'<testcase status="passed" '))],"UNKNOWN_CASE_ATTRIBUTE"),
+              ]
+              for entries,code in probes:
+                  try: scan(entries,exp)
+                  except Rejected as e: need(str(e)==code,"WRONG_REJECTION")
+                  else: raise Rejected("ACCEPTED_INVALID_FIXTURE")
+              try:
+                  verify(Path("/missing-run-root"))
+              except (Rejected,OSError):
+                  pass
+              else:
+                  raise Rejected("ACCEPTED_INCOMPLETE_RUN")
+              return {"state":"SYNTHETIC_PARSER_CHECKS_ONLY","positive":1,"negative_xml":len(probes),"negative_incomplete_run":1}
+          
+          def main(argv):
+              if argv==["selftest"]:
+                  return selftest()
+              need(len(argv)==2 and argv[0] in ("arm","verify") and Path(argv[1]).is_absolute(), "USAGE")
+              return (arm if argv[0]=="arm" else verify)(Path(argv[1]))
+          
+          if __name__=="__main__":
+              try: result=main(sys.argv[1:])
+              except (Rejected,OSError,ET.ParseError,UnicodeError,ValueError,subprocess.TimeoutExpired) as e:
+                  print(json.dumps({"state":"BLOCKED","reason":str(e) if isinstance(e,Rejected) else type(e).__name__,"test_result":"NOT_RUN"}))
+                  sys.exit(2)
+              print(json.dumps(result,sort_keys=True))
+          DALVETER_DISCOVERY_VERIFIER
+          printf '%s  %s\n' 'dac6698e1703e788fd83a78043a0ef68603635aa585182b0ad32375457745ca0' "$w/verify_full_discovery.py" | sha256sum --check --status
+          python3 -I "$w/verify_full_discovery.py" selftest
+          cat >"$w/integrity" <<'SH'
+          #!/bin/bash
+          set -uo pipefail
+          phase=$1
+          case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
+          w=$(dirname "$0")
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
+          tree=d68270d317d5017e9fe4df666e783313a97fa1cd
+          head_ok=UNAVAILABLE
+          tree_ok=UNAVAILABLE
+          tracked_ok=UNAVAILABLE
+          if id mapjvm >/dev/null 2>&1 && [[ -d "$w/src" && -d "$w/meta.git" ]]; then
+            g=(sudo /usr/bin/setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/mapjvm GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 /usr/bin/git --no-optional-locks --git-dir="$w/meta.git" --work-tree="$w/src" -c safe.directory="$w/src" -c core.fsmonitor=false -c core.hooksPath=/dev/null)
+            if actual=$("${g[@]}" rev-parse --verify HEAD 2>/dev/null); then
+              if [[ "$actual" == "$sha" ]]; then head_ok=YES; else head_ok=NO; fi
+            fi
+            if actual=$("${g[@]}" rev-parse --verify 'HEAD^{tree}' 2>/dev/null); then
+              if [[ "$actual" == "$tree" ]]; then tree_ok=YES; else tree_ok=NO; fi
+            fi
+            if [[ -e "$w/src/local.properties" || -L "$w/src/local.properties" ]]; then
+              tracked_ok=NO
+            elif actual=$("${g[@]}" status --porcelain=v1 --untracked-files=all 2>/dev/null); then
+              if [[ -z "$actual" ]]; then tracked_ok=YES; else tracked_ok=NO; fi
+            fi
+          fi
+          echo "integrity_phase=$phase head_exact=$head_ok tree_exact=$tree_ok tracked_clean=$tracked_ok"
+          if [[ "$head_ok" == YES && "$tree_ok" == YES ]]; then echo "source=$sha tree=$tree"; fi
+          packages=UNAVAILABLE
+          if result=$(sudo /usr/bin/python3 -I - "$w" /home/mapjvm 2>/dev/null <<'PY'
+          import os, sys
+          def fail(err):
+              raise err
+          count=0
+          for root in sys.argv[1:]:
+              if not os.path.exists(root):
+                  continue
+              if os.path.islink(root) or not os.path.isdir(root):
+                  raise SystemExit(2)
+              for _, dirs, files in os.walk(root, onerror=fail, followlinks=False):
+                  count+=sum(x.lower().endswith((".apk",".aab")) for x in files+dirs)
+          print(count)
+          PY
+          ); then
+            if [[ "$result" =~ ^[0-9]+$ ]]; then packages=$result; fi
+          fi
+          echo "integrity_phase=$phase apk_aab_count=$packages scope=isolated_work_and_gradle_home"
+          [[ "$head_ok" == YES && "$tree_ok" == YES && "$tracked_ok" == YES && "$packages" == 0 ]]
+          SH
+          chmod 755 "$w/integrity"
+          sudo useradd -m -s /usr/sbin/nologin mapjvm
+          sudo chmod 700 /home/mapjvm
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
+          mkdir "$w/src"
+          git init -q --bare "$w/meta.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 180s git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
+          git --git-dir="$w/meta.git" --work-tree="$w/src" -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          chmod -R a-w,go+rX "$w/meta.git"
+          sudo chown -hR mapjvm:mapjvm "$w/src"
+          "$w/integrity" before
+          touch "$w/integrity-before-ok"
+          test ! -e "$w/src/app/build/test-results"
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          "$JAVA_HOME_17_X64/bin/javac" -version | grep -E '^javac 17([.]|$)'
+          test -s "$ANDROID_HOME/platforms/android-35/android.jar"
+          command -v unshare >/dev/null
+          command -v ip >/dev/null
+          command -v jq >/dev/null
+          command -v curl >/dev/null
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
+          echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
+      - name: Verify the official Gradle 8.9 archive
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          python3 - <<'PY'
+          import urllib.request as u, urllib.parse as p, time
+          class Guard(u.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  t=p.urlsplit(newurl)
+                  if t.scheme!="https" or t.hostname!="release-assets.githubusercontent.com" or t.port not in (443,None) or t.username or t.password:
+                      raise RuntimeError("unapproved_gradle_redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
+          try:
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f:
+                  limit=160*1024*1024
+                  deadline=time.monotonic()+120
+                  if r.status != 200: raise RuntimeError("gradle_http")
+                  written=0
+                  while True:
+                      buf=r.read(1024*1024)
+                      if not buf: break
+                      written+=len(buf)
+                      if written>limit or time.monotonic()>deadline: raise RuntimeError("gradle_download_bound")
+                      f.write(buf)
+          except Exception:
+              raise SystemExit("gradle_distribution_download_failed")
+          PY
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+      - name: Limit the dependency bootstrap to official HTTPS repositories
+        id: network
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          # Bootstrap runs as a dedicated uid with no inherited cloud/Actions credentials.
+          # Only loopback (Gradle workers + this allowlisted proxy) is reachable by that uid.
+          uid=$(id -u mapjvm)
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
+          cat > proxy.py <<'PY'
+          import select,socket,socketserver,threading
+          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org","maven-central.storage-download.googleapis.com"}
+          reported=set()
+          report_lock=threading.Lock()
+          class H(socketserver.StreamRequestHandler):
+              rbufsize=0
+              def handle(self):
+                  req=self.rfile.readline(512).split()
+                  if len(req)!=3 or req[0]!=b"CONNECT": return
+                  host,sep,port=req[1].decode("ascii").partition(":")
+                  if host not in ok or port!="443" or not sep: return
+                  for i in range(32):
+                      if self.rfile.readline(8192)==b"\r\n": break
+                  else: return
+                  with socket.create_connection((host,443),20) as up:
+                      up.settimeout(None)
+                      with report_lock:
+                          if host not in reported:
+                              print("repository_route="+host,flush=True)
+                              reported.add(host)
+                      self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                      sockets=[self.connection,up]
+                      while True:
+                          ready,_,_=select.select(sockets,[],[],120)
+                          if not ready: return
+                          for s in ready:
+                              data=s.recv(65536)
+                              if not data: return
+                              (up if s is self.connection else self.connection).sendall(data)
+          class Server(socketserver.ThreadingTCPServer):
+              daemon_threads=True
+              def handle_error(self,*args): pass
+          with Server(("127.0.0.1",0),H) as server:
+              with open("port","x") as f: print(server.server_address[1],file=f)
+              server.serve_forever()
+          PY
+          python3 proxy.py >"$P0/repository-routes.log" 2>/dev/null &
+          for _ in {1..50}; do test -s port && break; sleep .1; done
+          test -s port
+          cat > sdks.gradle <<'GROOVY'
+          import org.gradle.api.tasks.testing.Test
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def expectedMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+              def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+              def repoUrls = { repos ->
+                  repos.findAll { it instanceof MavenArtifactRepository }.collect {
+                      it.url.toString().replaceAll('/+$', '')
+                  }
+              }
+              def pluginUrls = repoUrls(settings.pluginManagement.repositories)
+              def dependencyUrls = repoUrls(settings.dependencyResolutionManagement.repositories)
+              def mirror = System.getenv('DALVETER_CI_MAVEN_MIRROR') == '1' &&
+                  pluginUrls.contains(expectedMirror) && dependencyUrls.contains(expectedMirror)
+              def google = officialGoogle.any { pluginUrls.contains(it) } &&
+                  officialGoogle.any { dependencyUrls.contains(it) }
+              println("repository_config central_mirror=" + mirror + " android_google_maven=" + google)
+              if (!mirror || !google) throw new GradleException('Expected approved repository configuration not active')
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects.each { p ->
+                  p.tasks.withType(Test).configureEach { t ->
+                      t.systemProperty('robolectric.offline', 'true')
+                      if (t.name == 'testDebugUnitTest') {
+                          t.forkEvery = 32L
+                          t.maxParallelForks = 1
+                          t.failFast = false
+                      }
+                      t.systemProperty('robolectric.dependency.dir', System.getenv('DV_ROBOLECTRIC_DIR'))
+                  }
+              }
+          }
+          gradle.taskGraph.whenReady { graph ->
+              if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
+                  throw new GradleException('Discovery scope must contain only app testDebugUnitTest')
+              }
+          }
+          GROOVY
+          cat > rungradle <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          mode=$1
+          shift
+          # Each admitted command is exactly reconstructed below, never caller supplied.
+          case "$mode" in
+            graph) [[ $# == 0 ]] || exit 2; set -- :app:testDebugUnitTest --dry-run ;;
+            warm) [[ $# == 0 ]] || exit 2; set -- :app:testDebugUnitTest --tests ru.dikora.app.ui.map.MapsforgeSyntheticRasterTest.actualRendererCompletesTwoTilesWithKnownInteriorRasterAndExcludesBlankAndOverlay --test-dry-run ;;
+            offline)
+              [[ $# == 3 && "$1" == :app:testDebugUnitTest && "$2" == --test-dry-run && "$3" == --rerun ]] || exit 2
+              set -- :app:testDebugUnitTest --test-dry-run --rerun ;;
+            *) exit 2 ;;
+          esac
+          root=$(dirname "$0")
+          cd "$root/src"
+          g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
+          envs=(env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          user=(setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs)
+          if [[ "$mode" == offline ]]; then
+            sudo unshare --net -- sh -ec 'ip link set lo up; exec "$@"' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "$@"
+          else
+            p=$(cat "$root/port")
+            sudo "${user[@]}" "${envs[@]}" "${g[@]}" "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=$p" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=$p" "$@"
+          fi
+          SH
+          chmod 755 rungradle
+      - name: Resolve AGP and check no-packaging task graph (not a test)
+        id: graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          if "$P0/rungradle" graph >"$P0/graph.log" 2>&1; then
+            echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
+          else
+            rc=$?
+            if grep -Eqi "Plugin \[id: 'com[.]android[.]application'.*was not found|Could not (find|resolve) .*com[.]android[.]application[.]gradle[.]plugin:8[.]7[.]3" "$P0/graph.log"; then
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=UNRESOLVED"
+            else
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=NOT_ESTABLISHED"
+            fi
+            exit "$rc"
+          fi
+      - name: Probe all four official mirror headers only
+        id: robo
+        timeout-minutes: 3
+        if: always() && !cancelled() && (steps.graph.outcome == 'success' || steps.graph.outcome == 'failure')
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          mkdir -m 755 sdks
+          # Empty by design: Gradle dry-run walks JUnit descriptions, not Robolectric sandboxes.
+          # These four probes do not download jars, verify contents, or prove execution readiness.
+          git --git-dir="$P0/meta.git" show '05c0330391ef45344b68a03723e17f6c64519d4b:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          available=0
+          known=0
+          host=maven-central.storage-download.googleapis.com
+          for spec in \
+            '26 8.0.0_r4-robolectric-r1-i7 94512384' \
+            '27 8.1.0-robolectric-4611349-i7 96651178' \
+            '34 14-robolectric-10818077-i7 151142227' \
+            '35 15-robolectric-12650502-i7 199527464'; do
+            read -r api version bytes <<<"$spec"
+            file="android-all-instrumented-$version.jar"
+            pin=$(jq -er --arg file "$file" '.[$file]' "$P0/robo-lock.json")
+            [[ "$pin" =~ ^[0-9a-f]{128}$ ]]
+            known=$((known+1))
+            status=000
+            rc=0
+            status=$(curl --disable --noproxy '*' --proto '=https' --tlsv1.2 --max-redirs 0 --retry 0 --silent --head --connect-timeout 12 --max-time 25 --max-filesize 400000000 --output "$P0/robo-$api.headers" --write-out '%{http_code}' "https://$host/maven2/org/robolectric/android-all-instrumented/$version/$file" 2>/dev/null) || rc=$?
+            [[ "$status" =~ ^[0-9]{3}$ ]] || status=000
+            length=UNKNOWN
+            if [[ "$rc" == 0 && "$status" == 200 ]]; then
+              if LC_ALL=C tr -d '\r' <"$P0/robo-$api.headers" | grep -iqx "content-length: $bytes"; then
+                length=EXPECTED
+                available=$((available+1))
+              else
+                length=MISSING_OR_DIFFERENT
+              fi
+            fi
+            echo "robo_sdk_api=$api curl_rc=$rc http=$status header_length=$length sha512=NOT_CHECKED"
+          done
+          echo "robo_jar_headers_200_expected_length=$available/4 robo_pins_known=$known/4 robo_jar_bodies_downloaded=0/4 robo_jar_bodies_verified=0/4"
+          test "$known" == 4
+      - name: Populate clean dependencies and compile, without running test bodies
+        id: warm
+        if: success() && steps.graph.outcome == 'success' && steps.robo.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/rungradle" warm >"$P0/warm.log" 2>&1
+          # Quarantine any dry-run placeholder results before the network-isolated run.
+          j="$P0/src/app/build/test-results/testDebugUnitTest"
+          if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
+          [[ ! -e "$j" && ! -L "$j" ]]
+          echo 'warm=READY (test bodies not executed)'
+          python3 -I - "$P0" <<'PY'
+          import pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          with (root/"warm.log").open("rb") as stream:
+              log=stream.read(4*1024*1024).decode("utf-8","replace")
+          allowed={"SKIPPED","NO-SOURCE","UP-TO-DATE","FROM-CACHE","FAILED"}
+          for item in ("processDebugResources","compileDebugKotlin","compileDebugJavaWithJavac","kspDebugKotlin","compileDebugUnitTestKotlin","compileDebugUnitTestJavaWithJavac"):
+              match=re.search(r"^> Task :app:"+item+r"(?: ([^\r\n]+))?$",log,re.M)
+              if not match:
+                  outcome="NOT_OBSERVED"
+              else:
+                  suffix=match.group(1)
+                  outcome="OBSERVED_NO_SUFFIX" if suffix is None else suffix if suffix in allowed else "UNKNOWN"
+              print("warm_task="+item+" outcome="+outcome)
+          print("warm_R_jar_count="+str(sum(1 for f in (root/"src/app/build").rglob("R.jar") if f.is_file() and not f.is_symlink() and f.stat().st_size>0)))
+          PY
+      - name: Verify exact tracked source and no APK/AAB again after writable warm-up
+        id: preoffline
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/integrity" pre-offline
+          touch "$P0/integrity-pre-offline-ok"
+      - name: Enumerate JUnit descriptions offline without running test bodies
+        id: discover
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' 'dac6698e1703e788fd83a78043a0ef68603635aa585182b0ad32375457745ca0' "$P0/verify_full_discovery.py" | sha256sum --check --status
+          python3 -I "$P0/verify_full_discovery.py" arm "$P0"
+          # Marker, argv and exit are writable only by the runner owner.
+          # One invocation only. A second or filtered invocation cannot satisfy the verifier.
+          args=(offline :app:testDebugUnitTest --test-dry-run --rerun)
+          printf '%s\n' "${args[@]}" >"$P0/discovery.argv"
+          rc=0
+          "$P0/rungradle" "${args[@]}" >"$P0/discovery.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" >"$P0/discovery.exit"
+          echo "discovery_gradle_exit=$rc scope=description_only"
+          exit "$rc"
+      - name: Print only sanitized gate state and the digest receipt
+        if: always()
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          INPUTS: ${{ steps.inputs.outcome }}
+          NETWORK: ${{ steps.network.outcome }}
+          GRAPH: ${{ steps.graph.outcome }}
+          ROBO: ${{ steps.robo.outcome }}
+          WARM: ${{ steps.warm.outcome }}
+          PRE_OFFLINE: ${{ steps.preoffline.outcome }}
+          DISCOVERY_STAGE: ${{ steps.discover.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export POST_INTEGRITY=UNAVAILABLE
+          if [[ -n "${P0:-}" && -x "$P0/integrity" ]]; then
+            if "$P0/integrity" after; then POST_INTEGRITY=YES; else POST_INTEGRITY=NO; fi
+          else
+            echo 'integrity_phase=after head_exact=UNAVAILABLE tree_exact=UNAVAILABLE tracked_clean=UNAVAILABLE apk_aab_count=UNAVAILABLE'
+          fi
+          if [[ -n "${P0:-}" ]]; then
+            for host in dl.google.com maven.google.com repo.maven.apache.org plugins.gradle.org plugins-artifacts.gradle.org maven-central.storage-download.googleapis.com; do
+              if [[ -f "$P0/repository-routes.log" && ! -L "$P0/repository-routes.log" ]] &&
+                grep -Fqx "repository_route=$host" "$P0/repository-routes.log"; then
+                echo "repository_connect_observed=$host"
+              fi
+            done
+            for stage in graph warm discovery; do
+              if [[ -f "$P0/$stage.log" && ! -L "$P0/$stage.log" ]] &&
+                grep -Fxq 'repository_config central_mirror=true android_google_maven=true' "$P0/$stage.log"; then
+                echo "repository_config_confirmed_stage=$stage central_mirror=true android_google_maven=true"
+              fi
+            done
+          fi
+          dep_log=''
+          if [[ -n "${P0:-}" && "$GRAPH" == failure ]]; then dep_log="$P0/graph.log"; fi
+          if [[ -n "${P0:-}" && "$GRAPH" == success && "$WARM" == failure ]]; then dep_log="$P0/warm.log"; fi
+          if [[ -n "$dep_log" && -f "$dep_log" && ! -L "$dep_log" ]]; then
+            if ! python3 -I - "$dep_log" --allow-google-central <<'DALVETER_SANITIZER_PY'
+          #!/usr/bin/env python3
+          """Emit one bounded report from a private, plain-console Gradle failure log.
+          
+          No network or Gradle changes. Never send the input to the console or upload it.
+          Only fixed, project-approved coordinates and repository hostnames can be
+          printed. Unknown coordinates retain the first approved-host failure's metadata.
+          This is diagnostic classification, not a proof of what an origin served.
+          """
+          import argparse
+          from dataclasses import dataclass, replace
+          from itertools import islice
+          import re
+          from typing import BinaryIO, Iterable, Iterator
+          from urllib.parse import urlsplit
+          
+          
+          _PREFIXES = {
+              "dl.google.com": ("/dl/android/maven2/", "/android/maven2/"),
+              "maven.google.com": ("/",),
+              "repo.maven.apache.org": ("/maven2/",),
+              "repo1.maven.org": ("/maven2/",),
+              "plugins.gradle.org": ("/m2/",),
+              "plugins-artifacts.gradle.org": ("/",),
+          }
+          _MIRROR = "maven-central.storage-download.googleapis.com"
+          _UNKNOWN = ("UNKNOWN", "UNKNOWN", "UNKNOWN")
+          
+          # Reviewed public literals only. Catalog, plugin coordinates declared by it,
+          # and the SHA-512 instrumented SDK pins at DALVETER 05c03303. No group/version
+          # wildcards. Add a transitive only after separately vetting its exact GAV.
+          _APPROVED_GAVS = (
+              ("com.android.application", "com.android.application.gradle.plugin", "8.7.3"),
+              ("com.android.tools.build", "gradle", "8.7.3"),
+              ("org.jetbrains.kotlin.android", "org.jetbrains.kotlin.android.gradle.plugin", "2.0.21"),
+              ("org.jetbrains.kotlin.plugin.compose", "org.jetbrains.kotlin.plugin.compose.gradle.plugin", "2.0.21"),
+              ("org.jetbrains.kotlin", "kotlin-gradle-plugin", "2.0.21"),
+              ("org.jetbrains.kotlin", "compose-compiler-gradle-plugin", "2.0.21"),
+              ("com.google.devtools.ksp", "com.google.devtools.ksp.gradle.plugin", "2.0.21-1.0.28"),
+              ("com.google.devtools.ksp", "symbol-processing-gradle-plugin", "2.0.21-1.0.28"),
+              ("androidx.compose", "compose-bom", "2024.12.01"),
+              ("androidx.activity", "activity-compose", "1.9.3"),
+              ("androidx.room", "room-compiler", "2.6.1"),
+              ("androidx.room", "room-ktx", "2.6.1"),
+              ("androidx.room", "room-runtime", "2.6.1"),
+              ("org.robolectric", "robolectric", "4.14.1"),
+              ("org.robolectric", "android-all-instrumented", "8.0.0_r4-robolectric-r1-i7"),
+              ("org.robolectric", "android-all-instrumented", "8.1.0-robolectric-4611349-i7"),
+              ("org.robolectric", "android-all-instrumented", "14-robolectric-10818077-i7"),
+              ("org.robolectric", "android-all-instrumented", "15-robolectric-12650502-i7"),
+          )
+          
+          _MAX_LINE = 4096
+          _MAX_BYTES = 4 * 1024 * 1024
+          _MAX_LINES = 50_000
+          _ENTRY = re.compile(r"^([ \t]*)>[ \t]+(.*)$")
+          _REQUEST = re.compile(r"^Could not (GET|HEAD|get resource) '([^'\s]{1,2048})'(\..*)?$")
+          _HTTP = re.compile(r"^\.\s+Received status code ([345][0-9]{2})(?:\s|$)")
+          _MARKER = re.compile(r"^\s*Plugin \[id: 'com\.android\.application', version: '8\.7\.3'(?:, apply: false)?\] was not found\b")
+          _CAUSES = (
+              ("dns", re.compile(r"^(?:(?:java\.net\.)?UnknownHostException\b|Name or service not known|Temporary failure in name resolution)", re.I)),
+              ("tls", re.compile(r"^(?:(?:javax\.net\.ssl\.)?SSLHandshakeException\b|PKIX path building failed|peer not authenticated)", re.I)),
+              ("timeout", re.compile(r"^(?:(?:java\.net\.)?SocketTimeoutException\b|(?:Read|Connect|Connection) timed out)", re.I)),
+              ("connect", re.compile(r"^(?:(?:java\.net\.)?ConnectException\b|Connection refused|Connection reset|No route to host)", re.I)),
+          )
+          _ARTIFACT_TAIL = re.compile(r"(?:-[A-Za-z0-9][A-Za-z0-9_.-]{0,29})?\.(?:pom|module|jar|aar)")
+          
+          
+          @dataclass(frozen=True)
+          class Finding:
+              group: str = "-"
+              artifact: str = "-"
+              version: str = "-"
+              hostname: str = "-"
+              status: str = "-"
+              kind: str = "unclassified"
+          
+              def format(self) -> str:
+                  return (f"gradle_failure group={self.group} artifact={self.artifact} "
+                          f"version={self.version} hostname={self.hostname} status={self.status} type={self.kind}")
+          
+          
+          def bounded_lines(stream: BinaryIO) -> Iterator[str]:
+              """Stop, rather than scan past content that cannot be inspected safely."""
+              remaining = _MAX_BYTES
+              for _ in range(_MAX_LINES):
+                  if not remaining:
+                      return
+                  data = stream.readline(min(_MAX_LINE + 1, remaining))
+                  if not data or len(data) > _MAX_LINE:
+                      return
+                  if len(data) == remaining and not data.endswith(b"\n"):
+                      return
+                  remaining -= len(data)
+                  yield data.decode("utf-8", errors="replace")
+          
+          
+          def _repository_url(raw_url: str, allow_google_central: bool) -> Finding | None:
+              try:
+                  url = urlsplit(raw_url)
+                  parsed_host = url.hostname
+              except ValueError:
+                  return None
+              if not parsed_host or url.scheme != "https" or url.netloc.lower() not in (parsed_host, parsed_host + ":443"):
+                  return None
+              # Return only a constant copied from the registry, not the parsed value.
+              host = next((name for name in _PREFIXES if name == parsed_host), None)
+              if host:
+                  prefixes = _PREFIXES[host]
+              elif allow_google_central and parsed_host == _MIRROR:
+                  host, prefixes = _MIRROR, ("/maven2/",)
+              else:
+                  return None
+              for group, artifact, version in _APPROVED_GAVS:
+                  relative = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}"
+                  for prefix in prefixes:
+                      base = prefix + relative
+                      if url.path.startswith(base) and _ARTIFACT_TAIL.fullmatch(url.path[len(base):]):
+                          return Finding(group, artifact, version, host, kind="repository_resolution")
+              return Finding(*_UNKNOWN, host, kind="repository_resolution")
+          
+          
+          def first_failure(lines: Iterable[str], *, allow_google_central: bool = False) -> Finding:
+              pending = marker = None
+              pending_indent = -1
+              pending_url = pending_method = ""
+              for raw in islice(lines, _MAX_LINES):
+                  if len(raw) > _MAX_LINE:
+                      break
+                  line = raw.rstrip("\n\r")
+                  if not line.strip():
+                      # No causal attachment across a new diagnostic paragraph.
+                      if pending:
+                          return pending
+                      continue
+                  entry = _ENTRY.fullmatch(line)
+                  indent = len(entry[1].expandtabs(8)) if entry else -1
+                  request = _REQUEST.fullmatch(entry[2]) if entry else None
+                  if pending:
+                      if not entry or indent <= pending_indent:
+                          return pending
+                      if (request and pending_method == "get resource" and request[1] in ("GET", "HEAD")
+                              and request[2] == pending_url):
+                          # Gradle wraps a deeper GET/HEAD with a same-URL resource failure.
+                          status = _HTTP.match(request[3] or "")
+                          if status:
+                              return replace(pending, status=status[1], kind="http")
+                          pending_indent, pending_method = indent, request[1]
+                          continue
+                      if not request and pending_method in ("GET", "HEAD"):
+                          cause = entry[2].removeprefix("Caused by: ")
+                          for kind, pattern in _CAUSES:
+                              if pattern.match(cause):
+                                  return replace(pending, kind=kind)
+                      return pending
+                  if request:
+                      candidate = _repository_url(request[2], allow_google_central)
+                      if candidate is None:
+                          continue
+                      status = _HTTP.match(request[3] or "")
+                      if status:
+                          return replace(candidate, status=status[1], kind="http")
+                      pending, pending_indent = candidate, indent
+                      pending_method, pending_url = request[1], request[2]
+                  elif _MARKER.match(line) and marker is None:
+                      marker = Finding(*_APPROVED_GAVS[0], kind="plugin_marker_unresolved")
+              return pending or marker or Finding()
+          
+          
+          def main() -> None:
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("private_log")
+              parser.add_argument("--allow-google-central", action="store_true",
+                                  help="also recognize the official mirror in already-collected logs")
+              args = parser.parse_args()
+              try:
+                  with open(args.private_log, "rb") as stream:
+                      result = first_failure(bounded_lines(stream), allow_google_central=args.allow_google_central)
+              except OSError:
+                  result = Finding(kind="log_unavailable")
+              print(result.format())
+          
+          
+          if __name__ == "__main__":
+              main()
+          DALVETER_SANITIZER_PY
+            then echo 'dependency_diagnostic=UNAVAILABLE'; fi
+          else
+            echo 'dependency_diagnostic=NO_FAILED_GRADLE_LOG'
+          fi
+          for stage in PREP INPUTS NETWORK GRAPH ROBO WARM PRE_OFFLINE DISCOVERY_STAGE; do
+            value=${!stage:-skipped}
+            case "$value" in
+              success|failure|cancelled|skipped) ;;
+              *) value=unavailable ;;
+            esac
+            printf '%s=%s\n' "$stage" "$value"
+          done
+          echo 'scope=discovery_only full_regression=NOT_RUN android_device=NOT_RUN'
+          if [[ -z "${P0:-}" || ! -f "$P0/verify_full_discovery.py" || -L "$P0/verify_full_discovery.py" ]]; then
+            echo '{"state":"BLOCKED","reason":"NO_VERIFIER","test_result":"NOT_RUN"}'
+            exit 2
+          fi
+          printf '%s  %s\n' 'dac6698e1703e788fd83a78043a0ef68603635aa585182b0ad32375457745ca0' "$P0/verify_full_discovery.py" | sha256sum --check --status
+          python3 -I "$P0/verify_full_discovery.py" verify "$P0"
