@@ -29,7 +29,7 @@ net_fixture({ns!r},{port})
 fd={fd}
 p=sp.Popen([sys.executable,'-I','-c',""" + repr(
     source.split('if __name__=="__main__":')[0]+f"\nserve_front({fd})\n") + f"""],
-          pass_fds=(fd,),stdout=sp.PIPE)
+          stdin=sp.PIPE,pass_fds=(fd,),stdout=sp.PIPE)
 os.close(fd)
 try:
     proxy_port=int(p.stdout.readline(8))
@@ -44,6 +44,9 @@ try:
         assert reply.readline()==b'\\r\\n'
         s.sendall(b'INSIDE')
         assert reply.read(7)==b'OUTSIDE'
+    p.stdin.write(b'SEAL\\n'); p.stdin.flush()
+    assert p.stdout.readline(8)==b'SEALED\\n'
+    assert p.wait(timeout=4)==0
 finally:
     stop(p)
 """
@@ -53,10 +56,12 @@ finally:
             if host!=b'dl.google.com': raise AssertionError("incorrect host")
             return endpoint.dup()
         def outside():
-            bridge.broker_once(broker)
+            state=bridge.Broker(broker)
+            assert state.once()
             peer.settimeout(3)
             assert peer.recv(6)==b'INSIDE'
             peer.sendall(b'OUTSIDE')
+            assert not state.once()
         with patch.object(bridge,"dial",side_effect=mock_target) as dial:
             task=threading.Thread(target=outside,daemon=True); task.start()
             r=sp.run(["unshare","--user","--map-root-user","--net",sys.executable,

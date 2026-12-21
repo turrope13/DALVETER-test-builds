@@ -7,7 +7,7 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-b"
+BRANCH="p0-lint-exact-05c03303-20261221-c"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
 PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py")
 
@@ -52,7 +52,11 @@ def validate(text,files):
     assert run['network'].count('__DV_PORT__')==2
     assert '__DV_PORT__' not in run['network'].split('args=(--offline "${args[@]}")')[-1]
     assert 'iptables' not in text and 'ip6tables' not in text
-    assert 'socket.SOCK_SEQPACKET' in files['lint_warm_bridge.py'] and 'socket.send_fds' in files['lint_warm_bridge.py']
+    bridge=files['lint_warm_bridge.py']
+    assert all(term in bridge for term in ('socket.SOCK_SEQPACKET','socket.send_fds','LINT_WARM_CHANNEL_RETIRED',
+         'reply==b"OK "+tag+b" "+host','reply==b"SEALED "+tag','return supervise(proxy,launch)',
+         'need(proxy.stdout.readline(8)==b"SEALED\\n" and proxy.wait(timeout=4)==0)'))
+
     assert 'DV_LINT_FINAL_PRODUCT_ERRORS' in files['lint-graph.init.gradle']
     assert 'DV_LINT_FINAL_UNPROVEN_FAILURE' in files['lint-graph.init.gradle']
     assert 'DV_LINT_FINAL_UNPROVEN_FAILURE' not in files['lint_controller.py']

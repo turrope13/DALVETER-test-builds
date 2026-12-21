@@ -1,6 +1,6 @@
 # Exact offline Android Lint: isolated warm-up and conservative failure proof
 
-App `05c0330391ef45344b68a03723e17f6c64519d4b`, tree `d68270d317d5017e9fe4df666e783313a97fa1cd`. Replaces detached NO-GO `885bbb5d09ecb3831cd1e00988a1f43eaf347f74`. Workflow SHA-256 `8627cbbee360a7c92467a947f3703403bed8db73039323519592ada6e2b95d3c`. New one-use ref `p0-lint-exact-05c03303-20261221-b` does not exist. No ref created; no run triggered. Review again before any independently approved launch.
+App `05c0330391ef45344b68a03723e17f6c64519d4b`, tree `d68270d317d5017e9fe4df666e783313a97fa1cd`. Supersedes inactive `a2d19e7fd3a13337c9c516d0e6bc86410705a8ac` and prior `885bbb5d09ecb3831cd1e00988a1f43eaf347f74`. Workflow SHA-256 `2c161c1fb5325f46b15f6079b21ef64efa92f25db2964d99a26d1d4aeffc9cdb`. New one-use ref `p0-lint-exact-05c03303-20261221-c` does not exist. No ref created; no run triggered. Review again before any independently approved launch.
 
 ## Why the first version was blocked
 
@@ -11,6 +11,12 @@ The pinned app requests `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8`. [G
 Warm Gradle runs as the dedicated non-login UID in fresh network/PID namespaces. The network has only loopback, and the launcher checks no IPv4 routes and no IPv6 routes on other devices, checks that a planted host loopback listener cannot be reached, and proves arbitrary new loopback worker/client TCP. No host firewall changes. No usable egress interface, resolver, host TCP service access, pathname socket for the broker, external proxy or token is passed to the build. This is a network isolation claim, not a general all-files sandbox.
 
 A separate, unprivileged runner-UID front listens inside the namespace on its own loopback port. A socketpair is passed only to that front and an unprivileged runner-UID host broker, never to Gradle. The broker will create TCP descriptors to port 443 only for the exact six approved repository hosts and only globally routable unicast addresses. It passes a connected descriptor back to the front rather than exposing a host TCP or Unix-path proxy. The front parses a bounded HTTPS CONNECT request, forwards bytes without TLS termination and never prints data or targets. The brief host-only dummy listener is solely a negative namespace probe; it serves no requests. The real Lint stage still has its own new loopback-only namespace and no bridge/proxy, with exact offline argv.
+
+## Channel retirement and proof of complete preflight
+
+The previous candidate is held. This revision binds every response to both a monotonically increasing request tag and the exact approved hostname. Unexpected EOF, timeout, malformed/mismatched/truncated response, bad descriptor inventory, bad acknowledgement or inability to prove the session finished permanently retires the bridge; even a new request to an approved host is not sent after retirement. The front process terminates on a retired channel and the warm supervisor stops the worker. After Gradle exits zero, success still requires a new correlated SEAL/SEALED exchange while there is no in-flight broker transaction and a normal front process exit. The runner does not continue to Lint using partially warmed inputs.
+
+Five additional synthetic lifecycle tests passed: verified healthy request and close; channel retirement on timeout with no request after closure; malformed, mismatched and truncated response rejection; refusal to seal an in-flight transaction; refusal of a successful stand-in worker when the front has died or did not emit a valid seal. The real Linux namespace regression passed again with the clean terminal exchange. These tests use no external Gradle, AGP or CI; they are defensive state/normal-behavior checks, not misuse reproduction.
 
 ## Exact product-failure boundary
 

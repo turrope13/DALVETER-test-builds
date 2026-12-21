@@ -60,34 +60,94 @@ def dial(host):
             s.close()
     raise Gate("OFFICIAL_CONNECT_UNAVAILABLE")
 
-def broker_once(channel):
-    data=channel.recv(128)
-    if not data: return False
-    if data not in HOSTS:
-        channel.sendall(b"NO")
-        return True
-    try:
-        s=dial(data)
-    except (OSError,Gate):
-        channel.sendall(b"NO")
-        return True
-    with s:
-        socket.send_fds(channel,[b"OK"],[s.fileno()])
-    return True
+class Retired(Gate):
+    pass
 
-def take_socket(channel,host):
-    need(host in HOSTS)
-    channel.sendall(host)
-    answer,fds,msgflags,_=socket.recv_fds(channel,16,2, socket.MSG_CMSG_CLOEXEC)
-    if answer!=b"OK" or len(fds)!=1 or msgflags & (socket.MSG_TRUNC|socket.MSG_CTRUNC):
-        for fd in fds: os.close(fd)
-        raise Gate("OFFICIAL_CONNECT_UNAVAILABLE")
-    try:
-        os.set_inheritable(fds[0],False)
-        return socket.socket(fileno=fds[0])
-    except Exception:
-        os.close(fds[0])
-        raise
+def emit(channel,data):
+    need(channel.send(data)==len(data))
+
+class Broker:
+    def __init__(self,channel):
+        self.channel=channel
+        self.serial=0
+
+    def once(self):
+        data,_,flags,_=self.channel.recvmsg(192)
+        if not data or flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC): return False
+        self.serial+=1
+        tag=("%016x"%self.serial).encode("ascii")
+        if data==b"SEAL "+tag:
+            emit(self.channel,b"SEALED "+tag)
+            return False
+        pieces=data.split(b" ")
+        if len(pieces)!=3 or pieces[0]!=b"CONNECT" or pieces[1]!=tag or pieces[2] not in HOSTS:
+            return False
+        host=pieces[2]
+        try:
+            s=dial(host)
+        except (OSError,Gate):
+            emit(self.channel,b"NO "+tag+b" "+host)
+            return False
+        with s:
+            payload=b"OK "+tag+b" "+host
+            need(socket.send_fds(self.channel,[payload],[s.fileno()])==len(payload))
+        return True
+
+class Session:
+    def __init__(self,channel):
+        self.channel=channel
+        self.serial=0
+        self.state="OPEN"
+        self.guard=threading.Lock()
+
+    def retire(self):
+        self.state="RETIRED"
+        try:
+            self.channel.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.channel.close()
+        raise Retired("LINT_WARM_CHANNEL_RETIRED")
+
+    def exchange(self, verb,host):
+        descriptors=[]
+        self.serial+=1
+        try:
+            tag=("%016x"%self.serial).encode("ascii")
+            request=verb+b" "+tag+(b" "+host if host else b"")
+            emit(self.channel,request)
+            reply,descriptors,flags,_=socket.recv_fds(self.channel,192,2,socket.MSG_CMSG_CLOEXEC)
+            need(not flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC))
+            if host:
+                need(reply==b"OK "+tag+b" "+host and len(descriptors)==1)
+                fd=descriptors[0]
+                os.set_inheritable(fd,False)
+                result=socket.socket(fileno=fd)
+                descriptors.clear()  # result now owns the FD.
+                return result
+            need(reply==b"SEALED "+tag and not descriptors)
+        except Exception:
+            self.retire()
+        finally:
+            for fd in descriptors: os.close(fd)
+
+    def connect(self,host):
+        need(host in HOSTS)  # Denied front requests never enter the broker.
+        with self.guard:
+            if self.state=="RETIRED": raise Retired("LINT_WARM_CHANNEL_RETIRED")
+            need(self.state=="OPEN")
+            return self.exchange(b"CONNECT",host)
+
+    def finish(self):
+        if not self.guard.acquire(blocking=False): self.retire()
+        try:
+            if self.state=="RETIRED": raise Retired("LINT_WARM_CHANNEL_RETIRED")
+            need(self.state=="OPEN")
+            self.exchange(b"SEAL",b"")
+            self.state="SEALED"
+            self.channel.close()
+        finally:
+            self.guard.release()
 
 def pipe(left,right):
     for s in (left,right): s.settimeout(15)
@@ -102,14 +162,18 @@ def pipe(left,right):
 def serve_front(fd):
     with socket.socket(fileno=fd) as channel:
         channel.settimeout(60)
-        guard=threading.Lock()
+        state=Session(channel)
         class Handler(socketserver.StreamRequestHandler):
             rbufsize=0
             def handle(self):
                 self.connection.settimeout(10)
                 host=target(self.rfile)
-                with guard:
-                    upstream=take_socket(channel,host)
+                try:
+                    upstream=state.connect(host)
+                except Retired:
+                    # Terminate the whole front, not just this HTTP handler.
+                    # The supervisor requires a fresh seal even after Gradle 0.
+                    os._exit(2)
                 with upstream:
                     self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
                     pipe(self.connection,upstream)
@@ -117,8 +181,17 @@ def serve_front(fd):
             daemon_threads=True
             def handle_error(self,*_): pass
         with Server(("127.0.0.1",0),Handler) as server:
-            print(server.server_address[1],flush=True)
-            server.serve_forever()
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                print(server.server_address[1],flush=True)
+                need(sys.stdin.buffer.readline(16)==b"SEAL\n")
+                # No wait on a pending exchange; it makes this preflight ambiguous.
+                channel.settimeout(3)
+                state.finish()
+                print("SEALED",flush=True)
+            finally:
+                server.shutdown()
 
 def local_worker_round_trip():
     with socket.socket() as listener:
@@ -172,7 +245,7 @@ def isolate(fd,owner,group,hostns,port,command):
     # Start an unprivileged listener in the new network and PID scopes. The
     # already-connected anonymous broker channel goes only to that front.
     proxy=sp.Popen([*unpriv(owner,group),PY,"-I",THIS,"front",str(fd)],env=SAFE,
-                   stdout=sp.PIPE,stderr=sp.DEVNULL,pass_fds=(fd,))
+                   stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,pass_fds=(fd,))
     os.close(fd)
     try:
         need(bool(select.select([proxy.stdout],[],[],10)[0]))
@@ -189,9 +262,26 @@ def isolate(fd,owner,group,hostns,port,command):
         # Python closes all unlisted fds, including the front's pipe. No host
         # channel or privileges reach the Gradle client, daemon or workers.
         os.umask(0o022)
-        return sp.run(launch,env=SAFE,close_fds=True).returncode
+        return supervise(proxy,launch)
     finally:
         stop(proxy)
+
+def supervise(proxy,launch):
+    worker=sp.Popen(launch,env=SAFE,close_fds=True)
+    try:
+        import time
+        while worker.poll() is None:
+            need(proxy.poll() is None)
+            time.sleep(.05)
+        if worker.returncode != 0: return worker.returncode
+        need(proxy.poll() is None)
+        proxy.stdin.write(b"SEAL\n")
+        proxy.stdin.flush()
+        need(bool(select.select([proxy.stdout],[],[],5)[0]))
+        need(proxy.stdout.readline(8)==b"SEALED\n" and proxy.wait(timeout=4)==0)
+        return 0
+    finally:
+        stop(worker)
 
 def launch(owner,group,command):
     need(os.geteuid()==0 and int(os.environ.get("SUDO_UID","-1"))==owner and int(os.environ.get("SUDO_GID","-1"))==group)
@@ -217,7 +307,8 @@ def main(args):
             serve_front(int(fd))
         case ["broker",fd]:
             with socket.socket(fileno=int(fd)) as channel:
-                while broker_once(channel): pass
+                state=Broker(channel)
+                while state.once(): pass
         case ["isolate",fd,owner,group,hostns,port,*command]:
             return isolate(int(fd),int(owner),int(group),hostns,int(port),command)
         case ["launch",owner,group,*command]:
