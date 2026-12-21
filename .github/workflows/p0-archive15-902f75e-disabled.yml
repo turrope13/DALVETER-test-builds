@@ -1,0 +1,46 @@
+# Draft only. A different, separately reviewed commit is required to activate.
+name: DALVETER archived backup and offline guide checks
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: dalveter-archive15-902f75e-disabled
+  cancel-in-progress: false
+jobs:
+  archive15:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Fetch and verify the fixed controller and run the restricted receipt
+        shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          w=$(mktemp -d /tmp/dalveter-archive15.XXXXXXXX)
+          chmod 755 "$w"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" \
+            -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/controller-fetch.log" 2>&1
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          for script in run_archive15.sh verify_archive15.py archive15-manifest.json archive15.init.gradle lint_warm_bridge.py; do
+            git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
+          done
+          cd "$w"
+          sha256sum --check --status <<'PINNED'
+          c92648f178d3b4328ae55efd07c2ee3a3e9347efda47f66c2260c925f648345c  run_archive15.sh
+          31c6448e1b314b46d3664c3f57c025ee019ec9af648f6b47ee56920877418782  verify_archive15.py
+          cbef3e29d64f83549b47994c036b2426ce135f83da5f03d16a0dbfb4dbc139fc  archive15-manifest.json
+          9da43992287a320a0bcd36be6a77fe2a609e456aed90957b9544a4979cd17c6d  archive15.init.gradle
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          PINNED
+          chmod 644 archive15.init.gradle lint_warm_bridge.py
+          # Never pass workflow-token, credential-helper, signing, or remote artifact variables.
+          env -i PATH=/usr/bin:/usr/sbin:/bin "JAVA_HOME_17_X64=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" /bin/bash "$w/run_archive15.sh"
