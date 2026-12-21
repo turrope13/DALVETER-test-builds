@@ -1,11 +1,27 @@
 name: P0 isolated map toolbar touch on Robolectric API 34
 on:
   push:
-    branches: [p0-map-toolbar-touch-5df737b1-20261221-07a]
+    branches: [p0-map-toolbar-touch-5df737b1-20261221-08b]
 permissions: {}
 jobs:
   map:
-    if: github.repository_id == '1503109573' && github.event.repository.private == false && github.event.created == true && github.event.deleted == false && github.run_attempt == 1
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-map-toolbar-touch-5df737b1-20261221-08b' &&
+      github.event.ref == 'refs/heads/p0-map-toolbar-touch-5df737b1-20261221-08b' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
