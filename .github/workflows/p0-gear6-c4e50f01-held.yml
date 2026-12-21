@@ -87,12 +87,12 @@ jobs:
           done
           cd "$w"
           sha256sum --check --status <<'PINNED'
-          d5905dded15d990821c55bb11fff7f0930c1d2630f86a86d02f3a8b12364f36b  run_gear6.sh
+          9f1fa636b8336c8415421b150812638041530f761ecd585133042a1e006f2095  run_gear6.sh
           f62847149a77d7c8b020a512cb612f1a195651560ec3590ceb0ccd982f45d6f2  verify_gear6.py
           794c1f84fe3074598ab74ea52ffd393fa326e2552f3106034032d967f97acf11  gear6-manifest.json
           f6c942bf3c857a60b2263774af6925f108e6a8fd2b600f85aaf3dd32fe4c94ab  gear6.init.gradle
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
-          41414fe170228332c236216406ef48b3fb6d5b54c6df406830044370b5e83c81  test_gear6_offline_gate.sh
+          b63398ca9cb815b075588f65b41aa67d0ef25420222b471f540d831782a7938c  test_gear6_offline_gate.sh
           PINNED
           chmod 644 gear6.init.gradle lint_warm_bridge.py
           # Exercise the exact inner shell gate before the controller provisions or starts Gradle.

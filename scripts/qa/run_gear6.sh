@@ -154,7 +154,8 @@ mkdir -m 755 "$w/sdks"
 python3 -I - "$w/robo-lock.json" > "$w/sdks.pins" <<'PY'
 import json,re,sys
 pins=json.load(open(sys.argv[1]))
-for v in ("14-robolectric-10818077-i7",):
+# API 34 runs the tests; API 35 is still needed for Robolectric compile resources.
+for v in ("14-robolectric-10818077-i7", "15-robolectric-12650502-i7"):
     name=f"android-all-instrumented-{v}.jar"
     pin=pins[name]
     if not re.fullmatch(r"[a-f0-9]{128}",pin): raise SystemExit(2)
@@ -167,9 +168,9 @@ while read -r version jar pin; do
     chmod 444 "$w/sdks/$jar"
     printf '%s  %s\n' "$pin" "$jar" >> "$w/sdks.sha512"
 done < "$w/sdks.pins"
-[[ "$(wc -l < "$w/sdks.sha512")" == 1 ]]
+[[ "$(wc -l < "$w/sdks.sha512")" == 2 ]]
 pin_inputs
-printf '%s\n' 'gear6_inputs=VERIFIED sdk=35 tools=34.0.0 gradle=8.9 robolectric_api34=1/1'
+printf '%s\n' 'gear6_inputs=VERIFIED sdk=35 tools=34.0.0 gradle=8.9 robolectric_api34_and_api35=2/2'
 
 # Shared argv exactly reconstructed, no shell concatenation and no caller arguments.
 task=(--no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain

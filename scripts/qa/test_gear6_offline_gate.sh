@@ -1,10 +1,11 @@
 #!/bin/bash
-# Runs only the controller's actual inner /bin/sh program with synthetic ip commands.
+# Runs the controller's inner /bin/sh gate and SDK lock parser with synthetic inputs.
 # No controller bootstrap, sudo, namespace creation, real network or Gradle is used.
 set -euo pipefail
 export LC_ALL=C
 source_file=${1:-"$(dirname -- "${BASH_SOURCE[0]}")/run_gear6.sh"}
 [[ $# -le 1 ]]
+source_text=$(cat -- "$source_file")
 program=$(awk '
   /^sudo .*\/usr\/bin\/unshare .* -- \/bin\/sh -ec .$/ {
     if (opened || closed) invalid=1
@@ -18,7 +19,7 @@ program=$(awk '
   }
   opened && !closed { print }
   END { if (invalid || !opened || !closed) exit 2 }
-' "$source_file")
+' <<<"$source_text")
 [[ -n "$program" ]]
 
 mock=$(cat <<'SH'
@@ -93,3 +94,39 @@ run_case ipv6_error_stderr 2 $'LINKS\nIPV4\nIPV6\nPROBE_ERROR'
 run_case link_up_error 2 $'LINKS\nIPV4\nIPV6\nLINK_UP'
 printf 'gear6_offline_gate_pass=%d fail=%d\n' "$passed" "$failed"
 [[ $failed == 0 ]]
+
+# Exercise the exact parser from the runner without fetching either body.
+pin_loader=$(awk '
+  /^python3 -I - "\$w\/robo-lock\.json" > "\$w\/sdks\.pins" <<.PY.$/ {
+    if (opened || closed) invalid=1
+    opened=1
+    next
+  }
+  opened && !closed && /^PY$/ { closed=1; next }
+  opened && !closed { print }
+  END { if (invalid || !opened || !closed) exit 2 }
+' <<<"$source_text")
+[[ -n "$pin_loader" ]]
+name34='android-all-instrumented-14-robolectric-10818077-i7.jar'
+name35='android-all-instrumented-15-robolectric-12650502-i7.jar'
+pin34='7cdc0b1306e7865f1acd25a363073149654caee5b8e278c5ae37ff4724185724eff39f0b0111800b521e640bb28698d9d2e655134a801569a0f07470e7b5f455'
+pin35='87bdd0341838f5f630e1ff412ab29cb2f06e0f8cb7751f14679d11b4ee6084873001f8f6a8581ae6e139fa7c9a654b632412827430f984ebecc3c2588674f7e7'
+expected=$(printf '%s %s %s\n' '14-robolectric-10818077-i7' "$name34" "$pin34" '15-robolectric-12650502-i7' "$name35" "$pin35")
+load_pins() {
+    /usr/bin/python3 -I - <(printf '%s' "$1") <<<"$pin_loader" 2>/dev/null
+}
+printf -v valid '{"%s":"%s","%s":"%s"}' "$name34" "$pin34" "$name35" "$pin35"
+printf -v extra '{ "unrelated.jar":"unused", "%s":"%s", "%s":"%s" }' "$name35" "$pin35" "$name34" "$pin34"
+printf -v missing34 '{"%s":"%s"}' "$name35" "$pin35"
+printf -v missing35 '{"%s":"%s"}' "$name34" "$pin34"
+printf -v bad34 '{"%s":"short","%s":"%s"}' "$name34" "$name35" "$pin35"
+printf -v bad35 '{"%s":"%s","%s":"%s"}' "$name34" "$pin34" "$name35" "${pin35^^}"
+[[ "$(load_pins "$valid")" == "$expected" ]]
+[[ "$(load_pins "$extra")" == "$expected" ]]
+for rejected in "$missing34" "$missing35" "$bad34" "$bad35"; do
+    if load_pins "$rejected" >/dev/null; then
+        printf '%s\n' gear6_sdk_pin_parser=UNSAFE_ACCEPT
+        exit 1
+    fi
+done
+printf '%s\n' 'gear6_sdk_pin_parser_pass=6 fail=0'
