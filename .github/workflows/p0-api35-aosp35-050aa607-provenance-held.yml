@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-held3]
+    branches: [p0-api35-aosp35-050aa607-20261221-held4]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-held3
+  group: p0-api35-aosp35-050aa607-20261221-held4
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-held3' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-held4' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held3'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-held3'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held3'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -89,7 +89,7 @@ jobs:
           runner_sdk="$ANDROID_HOME"
           sdk="$w/sdk"
           java="$w/toolchain/zulu17.70.201-ca-jdk17.0.21.1-linux_x64"
-          tools="$w/toolchain/cmdline-tools/bin"
+          cli="$sdk/cmdline-tools/19.0"
           # The runner SDK is a read-only source for a pre-existing, exact accepted receipt only.
           python3 -I - "$w" >"$w/private/disk.log" 2>&1 <<'PYDISK' || block SDK_STORAGE
           import shutil,sys
@@ -509,18 +509,23 @@ jobs:
                   path = home / relative
                   require(path.is_file() and not path.is_symlink() and os.access(path, os.X_OK), "SDK_JDK_REVISION")
 
-          def extract_cli(archive, tooling):
+          def extract_cli(archive, scratch, root):
+              staged = scratch / CLI[2]
+              destination = root / "cmdline-tools"
+              require(not os.path.lexists(staged) and not os.path.lexists(destination), "SDK_CLI_LAYOUT")
               with zipfile.ZipFile(archive) as src:
                   _dirs, files = inventory(src, CLI[2])
                   require(set(CLI[-1]) <= files.keys(), "SDK_CLI_LAYOUT")
-                  src.extractall(tooling)
-                  top = tooling / CLI[2]
+                  src.extractall(scratch)
+                  top = staged
                   for name in files:
                       if name.startswith("bin/"):
                           (top / name).chmod(0o755)
                   lines = read_small(top / "source.properties").decode("utf-8").splitlines()
                   require([line for line in lines if line.startswith("Pkg.Revision=")] == ["Pkg.Revision=19.0"],
                           "SDK_CLI_REVISION")
+              destination.mkdir(mode=0o755)
+              staged.rename(destination / "19.0")
 
           def verified_archive_paths(scratch):
               return [scratch / f"archive-{idx}.zip" for idx in range(len(ENTRIES))]
@@ -557,7 +562,7 @@ jobs:
                       _dirs, files = inventory(upstream, prefix)
                       require(set(required) <= files.keys(), "SDK_ARCHIVE_LAYOUT")
               extract_jdk(jdk, tooling)
-              extract_cli(cli, tooling)
+              extract_cli(cli, scratch, root)
               return " ".join(digests)
 
           def unpack_verified(root, scratch):
@@ -630,6 +635,10 @@ jobs:
           # No SDK install command or new license approval before exact stable metadata,
           # existing-file receipt and all five official archive pins have been checked.
           verify_sdk prepare
+          # CLI19's launcher resolves toolsdir from its physical parent. Place it
+          # in this SDK, not a sibling tree, then seal its bytes before use.
+          [[ -d "$cli" && ! -L "$cli" && -x "$cli/bin/sdkmanager" && -x "$cli/bin/avdmanager" ]] || block SDK_CLI_LAYOUT
+          chmod -R a-w -- "$sdk/cmdline-tools" || block SDK_RUNTIME_WRITABLE
           read -r emu pt img extra <"$w/private/prepare.out"
           [[ -z "$extra" && "$emu" =~ ^[0-9a-f]{64}$ && "$pt" =~ ^[0-9a-f]{64}$ && "$img" =~ ^[0-9a-f]{64}$ ]] || block EVIDENCE_UNAVAILABLE
           [[ "$(wc -l < "$w/private/prepare.out")" -eq 1 ]] || block EVIDENCE_UNAVAILABLE
@@ -651,7 +660,7 @@ jobs:
           }
           no_network "${isolated[@]}" "$java/bin/java" -version >"$w/private/java.log" 2>&1 || block SDK_JDK_REVISION
           grep -Eq '^openjdk version "17\.0\.21\.1" [0-9]{4}-[0-9]{2}-[0-9]{2} LTS$' "$w/private/java.log" || block SDK_JDK_REVISION
-          no_network "${isolated[@]}" "$tools/sdkmanager" --sdk_root="$sdk" --version </dev/null >"$w/private/cli-version.out" 2>"$w/private/cli-version.err" || block SDK_CLI_REVISION
+          no_network "${isolated[@]}" "$cli/bin/sdkmanager" --sdk_root="$sdk" --version </dev/null >"$w/private/cli-version.out" 2>"$w/private/cli-version.err" || block SDK_CLI_REVISION
           [[ "$(cat "$w/private/cli-version.out")" == 19.0 ]] || block SDK_CLI_REVISION
           verify_sdk unpack
           [[ "$(cat "$w/private/unpack.out")" == SDK_ARCHIVE_OFFLINE_UNPACKED ]] || block EVIDENCE_UNAVAILABLE
@@ -723,7 +732,7 @@ jobs:
               }
           }
           SDKREGISTRY
-          no_network "${isolated[@]}" "$java/bin/java" --class-path "$w/toolchain/cmdline-tools/lib/avdmanager-classpath.jar" \
+          no_network "${isolated[@]}" "$java/bin/java" --class-path "$cli/lib/avdmanager-classpath.jar" \
             --source 17 "$w/private/OfflineSdkRegistry.java" "$sdk" "$w/stage" </dev/null \
             >"$w/private/registry.out" 2>"$w/private/registry.err" || block SDK_OFFLINE_REGISTRY
           [[ "$(cat "$w/private/registry.out")" == SDK_REGISTRY_STOCK_SERIALIZER_OFFLINE ]] || block SDK_OFFLINE_REGISTRY
@@ -746,7 +755,7 @@ jobs:
                   assert p==Path("/tmp") and info.st_uid==0 and info.st_mode & stat.S_ISVTX
           for p in (sdk,*sdk.parents):
               protected_dir(p)
-          for name in ("emulator","platform-tools","system-images/android-35/default/x86_64"):
+          for name in ("cmdline-tools/19.0","emulator","platform-tools","system-images/android-35/default/x86_64"):
               root=sdk/name
               for p in (root,*root.parents):
                   protected_dir(p)
@@ -787,7 +796,57 @@ jobs:
           ipv6=$(/usr/sbin/ip -6 route show) || block AVD_ISOLATION
           [[ -z "$ipv4" && -z "$ipv6" ]] || block AVD_ISOLATION
           "$DV_AVDMANAGER" create avd --name dv-prov35 --path "$ANDROID_AVD_HOME/dv-prov35.avd" --package 'system-images;android-35;default;x86_64' <<<no >/dev/null 2>&1 || block AVD_ISOLATION
-          test -s "$ANDROID_AVD_HOME/dv-prov35.ini" || block AVD_ISOLATION
+          python3 -I - "$ANDROID_HOME" "$ANDROID_AVD_HOME" <<'PYIMAGE' || block AVD_IMAGE_PATH_UNVERIFIED
+          import os, stat, sys
+          from pathlib import Path
+          
+          def need(valid):
+              if not valid:
+                  raise ValueError("AVD image")
+          
+          def physical_dir(path):
+              need(path.resolve(strict=True) == path and path.is_dir())
+          
+          def read_ini(path):
+              fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+              with os.fdopen(fd, "rb") as stream:
+                  props = os.fstat(stream.fileno())
+                  need(stat.S_ISREG(props.st_mode) and props.st_nlink == 1 and 0 < props.st_size <= 65536)
+                  data = stream.read(65537)
+              need(len(data) == props.st_size and b"\0" not in data)
+              result = []
+              for row in data.decode("utf-8").splitlines():
+                  key, separator, value = row.partition("=")
+                  key = key.strip()
+                  if key in ("path", "target") or key.startswith("image.sysdir."):
+                      need(separator == "=")
+                      result.append((key, value.strip()))
+              return result
+          
+          def verify_image(sdk, avd_home):
+              relative = "system-images/android-35/default/x86_64/"
+              avd = avd_home / "dv-prov35.avd"
+              image = sdk / relative
+              for directory in (sdk, avd_home, avd, image):
+                  physical_dir(directory)
+              registration = read_ini(avd_home / "dv-prov35.ini")
+              for expected in (("path", str(avd)), ("target", "android-35")):
+                  need([row for row in registration if row[0] == expected[0]] == [expected])
+              config = read_ini(avd / "config.ini")
+              recorded = [row for row in config if row[0].startswith("image.sysdir.")]
+              need(recorded == [("image.sysdir.1", relative)])
+              need((sdk / recorded[0][1]).resolve(strict=True) == image)
+              for name in ("system.img", "package.xml"):
+                  payload = image / name
+                  props = payload.lstat()
+                  need(stat.S_ISREG(props.st_mode) and props.st_size > 0)
+          
+          if __name__ == "__main__":
+              try:
+                  verify_image(*map(Path, sys.argv[1:]))
+              except (OSError, RuntimeError, UnicodeError, ValueError):
+                  raise SystemExit(2) from None
+          PYIMAGE
           "$ANDROID_HOME/emulator/emulator" -avd dv-prov35 -port 5554 -no-window -no-audio -no-snapshot -wipe-data -no-boot-anim -gpu swiftshader -accel on -memory 3072 -cores 2 >/dev/null 2>&1 &
           emu=$!
           stop() {
@@ -838,10 +897,10 @@ jobs:
           java="$w/toolchain/zulu17.70.201-ca-jdk17.0.21.1-linux_x64"
           p="$java/bin:/usr/bin:/bin"
           rc=0
-          sudo -n unshare --net --pid --fork --kill-child=KILL -- sh -ec '/usr/sbin/ip link set lo up; exec "$@"' sh /usr/bin/setpriv --reuid=dvprov35 --regid=dvprov35 --init-groups --no-new-privs /usr/bin/env -i HOME=/home/dvprov35 PATH="$p" JAVA_HOME="$java" ANDROID_HOME="$w/sdk" ANDROID_SDK_ROOT="$w/sdk" DV_AVDMANAGER="$w/toolchain/cmdline-tools/bin/avdmanager" LC_ALL=C.UTF-8 /bin/bash "$w/guest.sh" >"$w/private/guest.out" 2>"$w/private/guest.err" || rc=$?
+          sudo -n unshare --net --pid --fork --kill-child=KILL -- sh -ec '/usr/sbin/ip link set lo up; exec "$@"' sh /usr/bin/setpriv --reuid=dvprov35 --regid=dvprov35 --init-groups --no-new-privs /usr/bin/env -i HOME=/home/dvprov35 PATH="$p" JAVA_HOME="$java" ANDROID_HOME="$w/sdk" ANDROID_SDK_ROOT="$w/sdk" DV_AVDMANAGER="$w/sdk/cmdline-tools/19.0/bin/avdmanager" LC_ALL=C.UTF-8 /bin/bash "$w/guest.sh" >"$w/private/guest.out" 2>"$w/private/guest.err" || rc=$?
           observation=$(cat "$w/private/guest.out")
           if (( rc != 0 )); then
-            case "$observation" in AVD_ISOLATION|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE) echo "$observation" >"$w/guest-block" ;; *) echo EVIDENCE_UNAVAILABLE >"$w/guest-block" ;; esac
+            case "$observation" in AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE) echo "$observation" >"$w/guest-block" ;; *) echo EVIDENCE_UNAVAILABLE >"$w/guest-block" ;; esac
             exit 2
           fi
           [[ "$observation" =~ ^[0-9a-f]{64}$ && "$(wc -l < "$w/private/guest.out")" -eq 1 ]] || { echo EVIDENCE_UNAVAILABLE >"$w/guest-block"; exit 2; }
@@ -871,7 +930,7 @@ jobs:
           if [[ -n "${loc:-}" && -f "$w/$loc" && ! -L "$w/$loc" ]]; then
             candidate=$(cat "$w/$loc")
             case "$candidate" in
-              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_OFFLINE_REGISTRY|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
+              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_OFFLINE_REGISTRY|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
             esac
           fi
           verified=NOT_ESTABLISHED
