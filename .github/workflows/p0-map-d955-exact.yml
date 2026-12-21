@@ -1,14 +1,14 @@
-name: P0 isolated weather stopped activity retry boundary
+name: P0 isolated weather fresh retry with one due-main drain
 on:
   push:
-    branches: [p0-weather-foreground-45840cf6-20261221-a]
+    branches: [p0-weather-retry-drain-d79a639f-20261221-a]
 permissions: {}
 jobs:
   map:
     if: >-
       github.repository_id == '1503109573' && github.repository == 'turrope13/DALVETER-test-builds' &&
       github.event.repository.private == false && github.event_name == 'push' &&
-      github.ref == 'refs/heads/p0-weather-foreground-45840cf6-20261221-a' &&
+      github.ref == 'refs/heads/p0-weather-retry-drain-d79a639f-20261221-a' &&
       github.event.created == true && github.event.deleted == false &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha && github.workflow_sha == github.sha && github.run_attempt == 1
@@ -29,8 +29,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=45840cf6eaa222f0a5fe6b6df4a0910e397c6751
-          tree=0cdcef2ea01483eff656b5076e0c88da24312294
+          sha=d79a639f8e7bb4bca06959862583121a94233635
+          tree=830e91167e4a9b5f781efd91fdfb0a622d090e93
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -74,7 +74,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=45840cf6eaa222f0a5fe6b6df4a0910e397c6751
+          sha=d79a639f8e7bb4bca06959862583121a94233635
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -220,7 +220,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundRetryDrainUiTest.freshRetryAfterResumePersistsWithOneDueMainDrain --dry-run >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -239,7 +239,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '45840cf6eaa222f0a5fe6b6df4a0910e397c6751:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'd79a639f8e7bb4bca06959862583121a94233635:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -291,7 +291,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --test-dry-run >"$P0/warm.log" 2>&1
+          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundRetryDrainUiTest.freshRetryAfterResumePersistsWithOneDueMainDrain --test-dry-run >"$P0/warm.log" 2>&1
           # Quarantine any dry-run placeholder results before the network-isolated run.
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
@@ -320,7 +320,7 @@ jobs:
           set -euo pipefail
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
-      - name: Execute one original foreground retry weather case, offline
+      - name: Execute one foreground retry drain companion, offline
         id: test
         shell: bash
         run: |
@@ -329,7 +329,7 @@ jobs:
           [[ ! -e "$j" && ! -L "$j" ]]
           touch "$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundUiTest.stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.WeatherGpsForegroundRetryDrainUiTest.freshRetryAfterResumePersistsWithOneDueMainDrain --rerun >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
@@ -567,43 +567,30 @@ jobs:
           import hashlib, json, os, pathlib, re, stat, sys, xml.etree.ElementTree as ET
           from collections import Counter
           
-          SUITE = "ru.dikora.app.ui.WeatherGpsForegroundUiTest"
-          METHOD = "stoppedActivityDiscardsDelayedFixAndRequiresExplicitRetry"
+          SUITE = "ru.dikora.app.ui.WeatherGpsForegroundRetryDrainUiTest"
+          METHOD = "freshRetryAfterResumePersistsWithOneDueMainDrain"
           SUITES = {SUITE: [METHOD]}
 
-          WITNESS_TYPE = "ru.dikora.app.ui.WeatherGpsForegroundFailure"
-          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_FOREGROUND_V1:"
+          WITNESS_TYPE = "java.lang.AssertionError"
+          WITNESS_PREFIX = WITNESS_TYPE + ": DALVETER_WEATHER_RETRY_DRAIN_V1:"
           WITNESS_PAIRS = [
-              "ACTIVITY:START",
-              "GPS_MANAGER:ACTIVITY",
-              "GPS_SETUP:GPS_MANAGER",
-              "REPOSITORY:GPS_SETUP",
-              "SCENARIO:REPOSITORY",
-              "CONTENT:SCENARIO",
-              "BUTTON_READY:CONTENT",
-              "INITIAL_REQUEST:BUTTON_READY",
-              "INITIAL_LISTENER:INITIAL_REQUEST",
-              "STOP_MOVE:INITIAL_LISTENER",
-              "STOP_STATE:STOP_MOVE",
-              "STOP_FIX:STOP_STATE",
-              "STOP_DUE_DRAIN:STOP_FIX",
-              "STOP_LISTENER_CLEARED:STOP_DUE_DRAIN",
-              "STOP_NO_WRITE:STOP_LISTENER_CLEARED",
-              "STOP_EMPTY:STOP_NO_WRITE",
-              "RESUME_MOVE:STOP_EMPTY",
-              "RESUME_ENABLED:RESUME_MOVE",
-              "RESUME_NO_LISTENER:RESUME_ENABLED",
-              "RESUME_NO_WRITE:RESUME_NO_LISTENER",
-              "RETRY_REQUEST:RESUME_NO_WRITE",
-              "RETRY_LISTENER:RETRY_REQUEST",
-              "RETRY_FIX:RETRY_LISTENER",
-              "RETRY_WRITE_READY:RETRY_FIX",
-              "RETRY_ENABLED:RETRY_WRITE_READY",
-              "RETRY_ONE_WRITE:RETRY_ENABLED",
-              "RETRY_ONE_ROW:RETRY_ONE_WRITE",
-              "RETRY_LAT:RETRY_ONE_ROW",
-              "RETRY_LON:RETRY_LAT",
-              "RETRY_LISTENER_CLEARED:RETRY_LON"
+              "SETUP:START",
+              "INITIAL_LISTENER:SETUP",
+              "STOP:INITIAL_LISTENER",
+              "STOP_FIX:STOP",
+              "STOP_DRAIN:STOP_FIX",
+              "STOP_EMPTY:STOP_DRAIN",
+              "RESUME:STOP_EMPTY",
+              "NO_AUTO_RESTART:RESUME",
+              "RETRY_LISTENER:NO_AUTO_RESTART",
+              "FRESH_INPUT:RETRY_LISTENER",
+              "RETRY_FIX:FRESH_INPUT",
+              "DUE_MAIN_DRAIN:RETRY_FIX",
+              "POST_DRAIN_LISTENERS:DUE_MAIN_DRAIN",
+              "WRITE_WHILE_STILL_REGISTERED_AT_DRAIN:POST_DRAIN_LISTENERS",
+              "WRITE_WHEN_ALREADY_UNREGISTERED_AT_DRAIN:POST_DRAIN_LISTENERS",
+              "EXACT_RESULT:WRITE_WHILE_STILL_REGISTERED_AT_DRAIN",
+              "EXACT_RESULT:WRITE_WHEN_ALREADY_UNREGISTERED_AT_DRAIN"
           ]
 
           def weather_phase(failure):
@@ -750,7 +737,7 @@ jobs:
                       state = "REPORT_EXIT_MISMATCH"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"weather_gps_foreground_45840cf6_boundary_one","status":status,"state":state,
+              receipt = {"scope":"weather_gps_retry_drain_d79a639f_one","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
