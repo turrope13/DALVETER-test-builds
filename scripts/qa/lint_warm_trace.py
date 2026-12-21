@@ -6,6 +6,10 @@ from pathlib import Path
 
 STAGES=tuple(b"BEGIN ARGV_OK LAUNCH NETNS_OK FRONT_OK GRADLE_ATTEMPT SETTINGS_BEGIN SETTINGS_OK GRAPH_BEGIN GRAPH_OK INPUTS_OK GRADLE_ZERO SEAL_OK".split())
 PREFIX=b"DV_WARM_STAGE_"
+INPUT_PREFIX=b"DV_WARM_INPUT_FAILURE"
+INPUT_FAILURE=re.compile(
+    rb"DV_WARM_INPUT_FAILURE ([1-9][0-9]{0,2}) (ANALYZE|REPORT|FINAL|PREREQUISITE) "
+    rb"(PROVIDER_ORDER|DNS|TLS|CONNECT_OR_TIMEOUT|LOCAL_ACCESS|RESOLUTION|UNCLASSIFIED)")
 TASKS=(b":app:lintAnalyzeDebug",b":app:lintReportDebug",b":app:lintDebug")
 DRY_ROW=re.compile(rb"(:[A-Za-z0-9_:.-]{1,240}) SKIPPED")
 DENIED=re.compile(rb"(?i)(assemble.*|package(?:Debug|Release)(?:AndroidTest)?|bundle(?:Debug|Release)|sign(?:Debug|Release)Bundle|test.*|connected.*|install.*)")
@@ -25,13 +29,15 @@ def classify(stream,code):
     dry=[]
     hints=set()
     total=0
+    input_failure=None
 
     def summary(reason):
         return {"state":"READY" if reason=="EXACT_DRY_RUN_READY" else "BLOCKED",
                 "last_proven":marks[-1].decode("ascii") if marks else "NONE",
                 "reason":reason,
                 "exit_class":str(code) if code in (0,1,2,124,137) else "OTHER",
-                "hints": sorted(hints) if code != 0 else []}
+                "hints": sorted(hints) if code != 0 else [],
+                "input_failure": input_failure if reason=="WARM_EXIT_NONZERO" else None}
 
     while line:=stream.readline(LINE+1):
         total+=len(line)
@@ -40,9 +46,16 @@ def classify(stream,code):
         line=line.rstrip(b"\r\n")
         if line.startswith(PREFIX):
             item=line[len(PREFIX):]
-            if len(marks)>=len(STAGES) or item!=STAGES[len(marks)]:
+            if input_failure is not None or len(marks)>=len(STAGES) or item!=STAGES[len(marks)]:
                 return summary("UNEXPECTED_WARM_TRACE")
             marks.append(item)
+        elif line.startswith(INPUT_PREFIX):
+            match=INPUT_FAILURE.fullmatch(line)
+            if (code==0 or not marks or marks[-1]!=b"GRAPH_OK" or
+                input_failure is not None or match is None or int(match[1])>512):
+                return summary("UNEXPECTED_INPUT_FAILURE")
+            input_failure={"ordinal":int(match[1]), "bucket":match[2].decode("ascii"),
+                           "family":match[3].decode("ascii")}
         elif row:=DRY_ROW.fullmatch(line):
             p=row[1]
             if (not marks or marks[-1]!=b"INPUTS_OK" or len(dry)>=512 or p in dry):
@@ -72,6 +85,6 @@ if __name__=="__main__":
         with log.open("rb") as f:
             result=classify(f,code)
     except (OSError,ValueError,IndexError):
-        result={"state":"BLOCKED","last_proven":"NONE","reason":"TRACE_UNAVAILABLE","hints":[]}
+        result={"state":"BLOCKED","last_proven":"NONE","reason":"TRACE_UNAVAILABLE","hints":[],"input_failure":None}
     print(json.dumps(result,sort_keys=True,separators=(",",":")))
     raise SystemExit(0 if result["state"]=="READY" else 2)

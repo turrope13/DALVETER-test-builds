@@ -7,6 +7,33 @@ def lint = ':app:lintDebug'
 def analyze = ':app:lintAnalyzeDebug'
 def report = ':app:lintReportDebug'
 
+// Report only fixed families for this diagnostic. Never emit exception content,
+// exception class names, stack frames, task/project paths, or input file names.
+def warmInputFailureFamily = { Throwable failure ->
+    def fallback = 'UNCLASSIFIED'
+    Throwable item = failure
+    for (int depth = 0; depth < 8 && item != null; depth++) {
+        String kind = item.getClass().getName()
+        if (kind == 'org.gradle.api.InvalidUserCodeException' &&
+            item.getStackTrace().take(32).any { frame ->
+                frame.className == 'org.gradle.api.internal.provider.TransformBackedProvider' &&
+                frame.methodName == 'beforeRead'
+            }) return 'PROVIDER_ORDER'
+        if (item instanceof java.net.UnknownHostException) return 'DNS'
+        if (item instanceof javax.net.ssl.SSLException) return 'TLS'
+        if (item instanceof java.net.ConnectException ||
+            item instanceof java.net.SocketTimeoutException) return 'CONNECT_OR_TIMEOUT'
+        if (item instanceof java.nio.file.AccessDeniedException) return 'LOCAL_ACCESS'
+        if (item instanceof org.gradle.api.artifacts.ResolveException ||
+            kind in ['org.gradle.internal.resolve.ModuleVersionResolveException',
+                     'org.gradle.internal.resolve.ArtifactResolveException']) {
+            fallback = 'RESOLUTION'
+        }
+        item = item.getCause()
+    }
+    fallback
+}
+
 gradle.settingsEvaluated { settings ->
     if (mode == 'warm') println('DV_WARM_STAGE_SETTINGS_BEGIN')
     def m = 'https://maven-central.storage-download.googleapis.com/maven2'
@@ -37,11 +64,25 @@ gradle.taskGraph.whenReady { graph ->
         throw new GradleException('DALVETER Lint graph rejected')
     }
     if (mode == 'warm') {
-        if (!p.dryRun || p.offline) throw new GradleException('DALVETER warm mode rejected')
+        if (!p.dryRun || p.offline || tasks.size() > 512) throw new GradleException('DALVETER warm mode rejected')
         println('DV_WARM_STAGE_GRAPH_OK')
-        // Resolve the real graph's input collections, including AGP's nested
-        // Lint tool classpath. Asking for File objects is not task execution.
-        tasks.each { t -> t.inputs.files.files }
+        // Materializing an input can query a producer-backed Provider. This
+        // diagnostic preserves the exact query and the original failure.
+        tasks.eachWithIndex { t, i ->
+            try {
+                t.inputs.files.files
+            } catch (Exception failure) {
+                try {
+                    def bucket = t.path == analyze ? 'ANALYZE' : t.path == report ? 'REPORT' :
+                                 t.path == lint ? 'FINAL' : 'PREREQUISITE'
+                    def family = warmInputFailureFamily(failure)
+                    println("DV_WARM_INPUT_FAILURE ${i + 1} ${bucket} ${family}")
+                } catch (Exception ignored) {
+                    // A diagnostic failure must not replace the build failure.
+                }
+                throw failure
+            }
+        }
         println('DV_WARM_STAGE_INPUTS_OK')
     } else if (p.dryRun || !p.offline) {
         throw new GradleException('DALVETER offline mode rejected')

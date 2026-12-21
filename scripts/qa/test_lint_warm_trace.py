@@ -45,5 +45,43 @@ class Trace(TestCase):
         self.assertNotIn('PRIVATE',str(out))
         self.assertEqual(feed(w.STAGES, w.TASKS,0,extra=extra)['hints'], [])
 
+    def test_exact_input_failure_with_ordinal_and_no_private_data(self):
+        for ordinal,bucket,family in (
+            (1,b'ANALYZE',b'PROVIDER_ORDER'),
+            (512,b'REPORT',b'RESOLUTION'),
+            (24,b'FINAL',b'TLS'),
+            (3,b'PREREQUISITE',b'UNCLASSIFIED'),
+        ):
+            marker=b'DV_WARM_INPUT_FAILURE %d %s %s\n' % (ordinal,bucket,family)
+            out=feed(w.STAGES[:10],code=1,extra=marker+b'/private/location\n')
+            self.assertEqual((out['state'],out['reason'],out['last_proven']),
+                             ('BLOCKED','WARM_EXIT_NONZERO','GRAPH_OK'))
+            self.assertEqual(out['input_failure'],
+                             {'ordinal':ordinal,'bucket':bucket.decode(),'family':family.decode()})
+            self.assertNotIn('private',str(out))
+
+    def test_failure_marker_is_rejected_if_malformed_misplaced_or_conflicting(self):
+        good=b'DV_WARM_INPUT_FAILURE 8 PREREQUISITE DNS\n'
+        for extra in (
+            good+good,
+            b'DV_WARM_INPUT_FAILURE 0 FINAL DNS\n',
+            b'DV_WARM_INPUT_FAILURE 513 FINAL DNS\n',
+            b'DV_WARM_INPUT_FAILURE 01 FINAL DNS\n',
+            b'DV_WARM_INPUT_FAILURE 8 :app:secret DNS\n',
+            b'DV_WARM_INPUT_FAILURE 8 FINAL untrusted.ClassName\n',
+            good.rstrip()+b' /internal/path\n',
+        ):
+            out=feed(w.STAGES[:10],code=1,extra=extra)
+            self.assertEqual(out['reason'],'UNEXPECTED_INPUT_FAILURE')
+            self.assertIsNone(out['input_failure'])
+        for marks,rc in ((w.STAGES[:9],1),(w.STAGES[:11],1),(w.STAGES[:10],0)):
+            out=feed(marks,code=rc,extra=good)
+            self.assertEqual(out['reason'],'UNEXPECTED_INPUT_FAILURE')
+            self.assertIsNone(out['input_failure'])
+        out=feed(w.STAGES[:10],code=1,extra=good+b'DV_WARM_STAGE_INPUTS_OK\n')
+        self.assertEqual(out['reason'],'UNEXPECTED_WARM_TRACE')
+        self.assertIsNone(out['input_failure'])
+        self.assertIsNone(feed(w.STAGES[:10],code=1)['input_failure'])
+
 if __name__=="__main__":
     main()

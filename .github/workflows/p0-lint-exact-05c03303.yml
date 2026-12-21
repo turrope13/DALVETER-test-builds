@@ -2,7 +2,7 @@
 name: DALVETER exact offline Android Lint
 on:
   push:
-    branches: [p0-lint-exact-05c03303-20261221-e]
+    branches: [p0-lint-exact-05c03303-20261221-f-input-trace]
 permissions: {}
 concurrency:
   group: dalveter-lint-05c03303-single
@@ -14,8 +14,8 @@ jobs:
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-e' &&
-      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-e' &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-f-input-trace' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-f-input-trace' &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
       toJSON(github.event.forced) == 'false' &&
@@ -49,10 +49,10 @@ jobs:
           cd "$(dirname "$0")"
           sha256sum --check --status <<'PINNED'
           0e070965434709070257d2f3df25adb6fed1807dbbf3ada90b47b3b298f457ee  lint_controller.py
-          78d6619e19a30080fdf6d4a2ca946ee825fbe66cbf93e6ef3e911f7aee340386  lint-graph.init.gradle
+          16e32a30f91f3e1aa106e9da0feed766a769057e10b4a461b6f760b228a7e537  lint-graph.init.gradle
           79c16d7bb7f6a9fd72e650ff2bfce8948aac56bd16290b7ea1b69841f59a8c11  verify_lint_receipt.py
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
-          71aedc3adabd83da315185659f1a719029ed8adf5080af53c27e145d265c83ec  lint_warm_trace.py
+          d6895f5e0a5c21dfe5d70e594e647c53a42f37ef818768b8221be60d51a2bdd2  lint_warm_trace.py
           PINNED
           DALVETER_PINS
           chmod 755 "$w/pin-lint"

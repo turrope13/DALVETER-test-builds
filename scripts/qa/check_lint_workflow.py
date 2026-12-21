@@ -7,7 +7,7 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-e"
+BRANCH="p0-lint-exact-05c03303-20261221-f-input-trace"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
 PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py","lint_warm_trace.py")
 
