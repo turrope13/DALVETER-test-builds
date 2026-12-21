@@ -693,6 +693,9 @@ jobs:
           LEGACY = "legacyInvertedIntervalAllowsSavingNoteWithoutChangingStart"
           SUITES = {SUITE: (PRIMARY, LEGACY)}
           PHASE_TYPE = SUITE + "$PhaseWitness"
+          GUARD_RED = "SAVE_ENABLED_AFTER_INVALID_START_ACCEPTED"
+          # Exact throw in the pinned app SHA's JournalCompletedEditUiTest.kt.
+          GUARD_RED_THROW_LINE = 161
           COMMON_PHASES = (
               "FIXTURE_SETUP","FIXTURE_SEED","FIXTURE_READ","FIXTURE_VALUES","SCREEN_MOUNT",
               "EDIT_DISCOVERY","EDIT_OPEN","EDIT_TITLE","INITIAL_START_LABEL","FIXTURE_END","FIXTURE_INTERVAL",
@@ -707,7 +710,7 @@ jobs:
                       "EQUALITY_DATE_FORMAT","EQUALITY_DATE_OPEN","EQUALITY_DATE_DAY","EQUALITY_DATE_CONFIRM","EQUALITY_DATE_LABEL",
                       "EQUALITY_REASON","EQUALITY_SAVE","EQUALITY_DRAFT",
                   ),
-                  SUITE + "$SaveEnabledAfterInvalidStartAccepted": ("SAVE_ENABLED_AFTER_INVALID_START_ACCEPTED",),
+                  SUITE + "$SaveEnabledAfterInvalidStartAccepted": (GUARD_RED,),
                   "java.lang.AssertionError": (
                       "INVALID_START_NOT_CONFIRMED","SAVE_NOT_FOUND","SAVE_AMBIGUOUS","SAVE_ACTION_NOT_CONFIRMED",
                   ),
@@ -715,13 +718,14 @@ jobs:
               LEGACY: {PHASE_TYPE: COMMON_PHASES + ("LEGACY_REASON","LEGACY_START","LEGACY_SAVE")},
           }
 
-          def journal_phase(case, failure):
+          def journal_phase(case, failure, direct_guard_throw):
               if failure.tag != "failure" or set(failure.attrib) != {"message","type"} or len(failure):
                   return None
               for kind, codes in WITNESS_CODES.get(case, {}).items():
                   if failure.get("type") == kind:
-                      return next((code for code in codes
-                                   if failure.get("message") == kind + ": JOURNAL_COMPLETED_EDIT:" + code), None)
+                      phase = next((code for code in codes
+                                    if failure.get("message") == kind + ": JOURNAL_COMPLETED_EDIT:" + code), None)
+                      return None if phase == GUARD_RED and not direct_guard_throw else phase
               return None
 
 
@@ -767,11 +771,11 @@ jobs:
               unknown = {"class":"UNKNOWN","frame":"UNKNOWN"}
               if (case not in SUITES[SUITE] or marker.tag not in ("failure","error")
                       or set(marker.attrib) != {"message","type"} or len(marker)):
-                  return unknown
+                  return unknown, False
               typ, msg = marker.get("type"), marker.get("message")
               if (len(typ) > 256 or not re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+", typ)
                       or not (msg == typ or msg.startswith(typ + ": "))):
-                  return unknown
+                  return unknown, False
               result = {"class":DIRECT_TYPES.get(typ, "UNKNOWN"),"frame":"UNKNOWN"}
               body = marker.text or ""
               # No splitting, normalization or search across opaque diagnostic text.
@@ -779,9 +783,9 @@ jobs:
               # 64 consecutive ASCII frames, 512 chars per line and <64 KiB inspected.
               if (len(msg) > 512 or "\r" in msg or "\n" in msg or
                       not body.startswith(msg + "\n")):
-                  return result
+                  return result, False
               pos = len(msg) + 1
-              for _ in range(64):
+              for depth in range(64):
                   end = body.find("\n", pos, pos + 513)
                   if end < 0:
                       end = len(body)
@@ -806,13 +810,14 @@ jobs:
                       for low, high, code in OWN_SITES.get(method, ()):
                           if low <= number <= high:
                               result["frame"] = code
-                              return result
+                              # The red phase needs the direct throw site, not a matching caller.
+                          return result, depth == 0 and code == "SAVE_CHECK_FRAME" and number == GUARD_RED_THROW_LINE
                       # A real but unmapped position (for example an inline SMAP line)
                       # is UNKNOWN. A later caller cannot speak for this first own frame.
                       break
                   if OWNED_FRAME_PREFIX.match(frame) or not OTHER_FRAME.fullmatch(frame):
                       break
-              return result
+              return result, False
 
           STAGES = {
               "PREP":"source_and_runner","INPUTS":"verified_gradle_distribution",
@@ -873,7 +878,8 @@ jobs:
                       return "INVALID_XML", {}, None, {}
                   states[name] = markers[sub[0].tag] if sub else "PASS"
                   if states[name] in ("FAIL","ERROR"):
-                      phases[name] = (journal_phase(name, sub[0]), direct_context(name, sub[0]))
+                      ctx, direct_guard_throw = direct_context(name, sub[0])
+                      phases[name] = (journal_phase(name, sub[0], direct_guard_throw), ctx)
               if set(states) != set(cases):
                   return "CASE_SET_MISMATCH", {}, None, {}
               totals = Counter(states.values())
