@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-dumpreserved-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1
+  group: p0-api35-aosp35-050aa607-20261221-dumpreserved-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -839,9 +839,9 @@ jobs:
               if any(row and not row.isprintable() for row in lines):
                   return unknown
               # Android 15 dumpsys.cpp reports TIMED_OUT in stdout and can still return 0.
-              # Reject this reserved prefix anywhere, without requiring the footer to be complete.
+              # Reserve this banner prefix even if spacing or the rest of the line is incomplete.
               if kind in DUMP_KINDS and any(
-                  re.match(r"^ *\*{3} SERVICE '[^']+' DUMP TIMEOUT\b", row)
+                  re.match(r"^ *\*{3} +SERVICE\b", row)
                   or row.lstrip().startswith(("Permission Denial:", "Can't find service:",
                                               "Error with service '", "Failed to create pipe to dump service info for "))
                   for row in lines

@@ -222,6 +222,32 @@ observe_adb() {
                 self.assertEqual(adb_bytes["classify"](kind, prefix + b"Permission Denial: PRIVATE\n"),
                                  "DUMP_INCOMPLETE")
 
+    def test_reserved_service_banner_blocks_spacing_variants_and_partial_errors(self):
+        for kind, service, prefix in (
+            ("wifi_runtime", b"wifi", self.warden_state(b"disabled")),
+            ("default", b"connectivity", b"Active default network: none\n"),
+        ):
+            for marker in (
+                b"***  SERVICE '" + service + b"' DUMP TIMEOUT (10000ms) EXPIRED ***",
+                b"    *** SERVICE '" + service + b"' DUMP  TIMEOUT (10000ms) EXPIRED ***",
+                b"*** SERVICE '" + service + b"' DUMP TIME",
+                b"*** SERVICE",
+            ):
+                for separator in (b"\n", b"\r\n"):
+                    with self.subTest(kind=kind, marker=marker, separator=separator):
+                        raw = prefix + marker + separator
+                        self.assertEqual(adb_bytes["classify"](kind, raw), "DUMP_INCOMPLETE")
+
+    def test_normal_android15_service_headers_keep_valid_evidence(self):
+        for kind, service, prefix, expected in (
+            ("wifi_runtime", b"wifi", self.warden_state(b"disabled"), "DISABLED"),
+            ("default", b"connectivity", b"Active default network: none\n", "OFFLINE_WITNESSED"),
+        ):
+            for priority in (b"", b"HIGH "):
+                with self.subTest(kind=kind, priority=priority):
+                    header = b"-" * 79 + b"\nDUMP OF SERVICE " + priority + service + b":\n"
+                    self.assertEqual(adb_bytes["classify"](kind, header + prefix), expected)
+
     def test_zero_status_stderr_service_error_is_not_evidence(self):
         for kind, prefix in (("wifi_runtime", self.warden_state(b"disabled")),
                              ("default", b"Active default network: none\n")):
