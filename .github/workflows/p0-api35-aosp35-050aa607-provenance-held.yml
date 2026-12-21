@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-held4]
+    branches: [p0-api35-aosp35-050aa607-20261221-offline-diag-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-held4
+  group: p0-api35-aosp35-050aa607-20261221-offline-diag-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-held4' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held4'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -865,22 +865,76 @@ jobs:
           [[ "$(prop ro.build.version.sdk)" == 35 && "$(prop ro.product.cpu.abi)" == x86_64 ]] || block AVD_BOOT_OR_IDENTITY
           [[ "$(prop ro.boot.qemu)" == 1 || "$(prop ro.kernel.qemu)" == 1 ]] || block AVD_BOOT_OR_IDENTITY
           [[ "$(d shell cmd activity get-current-user | tr -d '\r\n')" == 0 ]] || block AVD_BOOT_OR_IDENTITY
-          d shell cmd connectivity airplane-mode enable >/dev/null || block OFFLINE_UNVERIFIED
-          d shell svc wifi disable >/dev/null || block OFFLINE_UNVERIFIED
-          d shell svc data disable >/dev/null || block OFFLINE_UNVERIFIED
-          offline() {
-            local end=$((SECONDS+45))
-            until [[ "$(d shell settings get global airplane_mode_on | tr -d '\r\n')" == 1 && "$(d shell settings get global wifi_on | tr -d '\r\n')" == 0 ]] &&
-                 d shell dumpsys connectivity | tr -d '\r' | grep -E '^ *Active default network: none *$' >/dev/null; do
-              (( SECONDS < end )) || return 1
-              sleep 1
-            done
+          # BEGIN GUEST OFFLINE EVIDENCE
+          configure_offline() {
+            d shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || block OFFLINE_CMD_AIRPLANE_EXIT
+            d shell svc wifi disable >/dev/null 2>&1 || block OFFLINE_CMD_WIFI_EXIT
+            d shell svc data disable >/dev/null 2>&1 || block OFFLINE_CMD_DATA_EXIT
           }
-          offline || block OFFLINE_UNVERIFIED
+          poll_d() {
+            local budget=$(($1-SECONDS))
+            shift
+            (( budget > 0 )) || return 124
+            if (( budget > 18 )); then budget=18; fi
+            timeout --signal=KILL "${budget}s" "$adb_bin" -s "$ANDROID_SERIAL" "$@"
+          }
+          offline_probe() {
+            local deadline=$1 value
+            if ! value=$(poll_d "$deadline" shell settings get global airplane_mode_on 2>/dev/null | tr -d '\r'); then
+              echo OFFLINE_POLL_AIRPLANE_READ
+              return
+            fi
+            case "$value" in
+              1) ;;
+              0) echo OFFLINE_POLL_AIRPLANE_NOT_ENABLED; return ;;
+              *) echo OFFLINE_POLL_AIRPLANE_UNKNOWN; return ;;
+            esac
+            if ! value=$(poll_d "$deadline" shell settings get global wifi_on 2>/dev/null | tr -d '\r'); then
+              echo OFFLINE_POLL_WIFI_READ
+              return
+            fi
+            case "$value" in
+              0) ;;
+              3) echo OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE; return ;;
+              1|2) echo OFFLINE_POLL_WIFI_NOT_ZERO; return ;;
+              *) echo OFFLINE_POLL_WIFI_UNKNOWN; return ;;
+            esac
+            # The old anchored "none" is mandatory; missing, unknown or duplicate lines are not evidence.
+            # Stream raw dumpsys only into the parser; capture a fixed token, not the payload.
+            if ! value=$(poll_d "$deadline" shell dumpsys connectivity 2>/dev/null | tr -d '\r' | awk '
+              /^[[:blank:]]*Active default network[[:blank:]]*:/ { rows++ }
+              /^ *Active default network: none *$/ { none++ }
+              /^ *Active default network: [0-9]+ *$/ { numeric++ }
+              END {
+                if (rows == 1 && none == 1) print "OFFLINE_WITNESSED"
+                else if (rows == 1 && numeric == 1) print "OFFLINE_POLL_DEFAULT_PRESENT"
+                else print "OFFLINE_POLL_DEFAULT_UNKNOWN"
+              }'); then
+              echo OFFLINE_POLL_DEFAULT_READ
+              return
+            fi
+            printf '%s\n' "$value"
+          }
+          offline() {
+            local deadline=$((SECONDS+45)) state=OFFLINE_POLL_DEADLINE
+            while (( SECONDS < deadline )); do
+              state=$(offline_probe "$deadline") || state=OFFLINE_POLL_UNKNOWN
+              if [[ "$state" == OFFLINE_WITNESSED ]]; then
+                (( SECONDS < deadline )) || block OFFLINE_POLL_DEADLINE
+                return 0
+              fi
+              if (( SECONDS < deadline )); then sleep 1; fi
+            done
+            block "$state"
+          }
+          # END GUEST OFFLINE EVIDENCE
+          echo AVD_BOOT_IDENTITY_OBSERVED
+          configure_offline
+          offline
           d shell getprop ro.build.fingerprint >"$HOME/fp1" || block GUEST_FINGERPRINT_UNAVAILABLE
           sleep 2
           d shell getprop ro.build.fingerprint >"$HOME/fp2" || block GUEST_FINGERPRINT_UNAVAILABLE
-          offline || block OFFLINE_UNVERIFIED
+          offline
           python3 -I - "$HOME/fp1" "$HOME/fp2" <<'PYFP' || block GUEST_FINGERPRINT_UNAVAILABLE
           import hashlib,re,sys
           from pathlib import Path
@@ -898,13 +952,54 @@ jobs:
           p="$java/bin:/usr/bin:/bin"
           rc=0
           sudo -n unshare --net --pid --fork --kill-child=KILL -- sh -ec '/usr/sbin/ip link set lo up; exec "$@"' sh /usr/bin/setpriv --reuid=dvprov35 --regid=dvprov35 --init-groups --no-new-privs /usr/bin/env -i HOME=/home/dvprov35 PATH="$p" JAVA_HOME="$java" ANDROID_HOME="$w/sdk" ANDROID_SDK_ROOT="$w/sdk" DV_AVDMANAGER="$w/sdk/cmdline-tools/19.0/bin/avdmanager" LC_ALL=C.UTF-8 /bin/bash "$w/guest.sh" >"$w/private/guest.out" 2>"$w/private/guest.err" || rc=$?
-          observation=$(cat "$w/private/guest.out")
-          if (( rc != 0 )); then
-            case "$observation" in AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE) echo "$observation" >"$w/guest-block" ;; *) echo EVIDENCE_UNAVAILABLE >"$w/guest-block" ;; esac
+          # Only an exact, small, outcome-consistent private transcript is admitted to the report.
+          reject_guest_receipt() {
+            [[ -f "$w/guest-block" && ! -L "$w/guest-block" ]] || echo EVIDENCE_UNAVAILABLE >"$w/guest-block"
             exit 2
-          fi
-          [[ "$observation" =~ ^[0-9a-f]{64}$ && "$(wc -l < "$w/private/guest.out")" -eq 1 ]] || { echo EVIDENCE_UNAVAILABLE >"$w/guest-block"; exit 2; }
-          printf '%s\n' "$observation" >"$w/guest-observed"
+          }
+          python3 -I - "$rc" "$w" >/dev/null 2>&1 <<'PYGUESTRECEIPT' || reject_guest_receipt
+          import re, sys
+          from pathlib import Path
+          
+          BOOT = b"AVD_BOOT_IDENTITY_OBSERVED"
+          PRE_BOOT = {b"AVD_ISOLATION", b"AVD_IMAGE_PATH_UNVERIFIED", b"AVD_BOOT_OR_IDENTITY"}
+          POST_BOOT = {
+              b"OFFLINE_CMD_AIRPLANE_EXIT", b"OFFLINE_CMD_WIFI_EXIT", b"OFFLINE_CMD_DATA_EXIT",
+              b"OFFLINE_POLL_AIRPLANE_READ", b"OFFLINE_POLL_AIRPLANE_NOT_ENABLED", b"OFFLINE_POLL_AIRPLANE_UNKNOWN",
+              b"OFFLINE_POLL_WIFI_READ", b"OFFLINE_POLL_WIFI_NOT_ZERO", b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE",
+              b"OFFLINE_POLL_WIFI_UNKNOWN", b"OFFLINE_POLL_DEFAULT_READ", b"OFFLINE_POLL_DEFAULT_PRESENT",
+              b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"OFFLINE_POLL_DEADLINE", b"OFFLINE_POLL_UNKNOWN",
+              b"GUEST_FINGERPRINT_UNAVAILABLE",
+          }
+          LIMIT = 128
+          
+          def classify(rc, data):
+              unavailable = (False, "EVIDENCE_UNAVAILABLE", None)
+              if rc not in (0, 2) or not data.endswith(b"\n") or len(data) > LIMIT:
+                  return unavailable
+              rows = data[:-1].split(b"\n")
+              if len(rows) == 1 and rc == 2 and rows[0] in PRE_BOOT:
+                  return False, rows[0].decode("ascii"), None
+              if len(rows) != 2 or rows[0] != BOOT:
+                  return unavailable
+              outcome = rows[1]
+              if rc == 2 and outcome in POST_BOOT:
+                  return True, outcome.decode("ascii"), None
+              if rc == 0 and re.fullmatch(rb"[0-9a-f]{64}", outcome):
+                  return True, "NONE", outcome.decode("ascii")
+              return unavailable
+          
+          if __name__ == "__main__":
+              w = Path(sys.argv[2])
+              with (w / "private/guest.out").open("rb") as stream:
+                  boot, code, fingerprint = classify(int(sys.argv[1]), stream.read(LIMIT + 1))
+              if boot:
+                  (w / "guest-boot-observed").write_bytes(BOOT + b"\n")
+              if code != "NONE":
+                  (w / "guest-block").write_text(code + "\n", encoding="ascii")
+                  raise SystemExit(2)
+              (w / "guest-observed").write_text(fingerprint + "\n", encoding="ascii")
+          PYGUESTRECEIPT
       - name: Erase disposable state and emit only provenance metadata
         id: report
         shell: bash
@@ -930,7 +1025,11 @@ jobs:
           if [[ -n "${loc:-}" && -f "$w/$loc" && ! -L "$w/$loc" ]]; then
             candidate=$(cat "$w/$loc")
             case "$candidate" in
-              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_OFFLINE_REGISTRY|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
+              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_OFFLINE_REGISTRY|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
+              OFFLINE_CMD_AIRPLANE_EXIT|OFFLINE_CMD_WIFI_EXIT|OFFLINE_CMD_DATA_EXIT|\
+              OFFLINE_POLL_AIRPLANE_READ|OFFLINE_POLL_AIRPLANE_NOT_ENABLED|OFFLINE_POLL_AIRPLANE_UNKNOWN|\
+              OFFLINE_POLL_WIFI_READ|OFFLINE_POLL_WIFI_NOT_ZERO|OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE|OFFLINE_POLL_WIFI_UNKNOWN|\
+              OFFLINE_POLL_DEFAULT_READ|OFFLINE_POLL_DEFAULT_PRESENT|OFFLINE_POLL_DEFAULT_UNKNOWN|OFFLINE_POLL_DEADLINE|OFFLINE_POLL_UNKNOWN) reason=$candidate ;;
             esac
           fi
           verified=NOT_ESTABLISHED
@@ -938,10 +1037,15 @@ jobs:
             read -r emu pt img extra <"$w/archive-verified" || true
             if [[ -z "${extra:-}" && "${emu:-}" =~ ^[0-9a-f]{64}$ && "${pt:-}" =~ ^[0-9a-f]{64}$ && "${img:-}" =~ ^[0-9a-f]{64}$ ]]; then verified=VERIFIED; fi
           fi
+          guest_boot=NOT_ESTABLISHED
+          if [[ -f "$w/guest-boot-observed" && ! -L "$w/guest-boot-observed" &&
+                "$(<"$w/guest-boot-observed")" == AVD_BOOT_IDENTITY_OBSERVED ]]; then
+            guest_boot=BOOT_COMPLETE_API35_X86_64_QEMU_USER0
+          fi
           if [[ "$reason" == NONE ]]; then
             fingerprint=''
             if [[ -f "$w/guest-observed" && ! -L "$w/guest-observed" ]]; then fingerprint=$(cat "$w/guest-observed"); fi
-            if [[ "$verified" != VERIFIED || ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then reason=EVIDENCE_UNAVAILABLE; fi
+            if [[ "$verified" != VERIFIED || "$guest_boot" == NOT_ESTABLISHED || ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then reason=EVIDENCE_UNAVAILABLE; fi
           fi
           clean=1
           if [[ -f "$w/user-created" ]]; then sudo -n pkill -KILL -u dvprov35 >/dev/null 2>&1 || true; fi
@@ -958,6 +1062,6 @@ jobs:
           if [[ "$reason" == NONE ]]; then
             printf 'archive_status=VERIFIED provenance=OBSERVED_ONLY cli=19.0 jdk=17.0.21.1 emulator=37.3.10 platform_tools=37.0.3 image_api=35 image_tag=default image_abi=x86_64 image_revision=2 emulator_sha256=%s platform_tools_sha256=%s image_sha256=%s guest_fingerprint_sha256=%s target_app_sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 android_acceptance=NOT_RUN\n' "$emu" "$pt" "$img" "$fingerprint"
           else
-            printf 'archive_status=%s provenance=BLOCKED code=%s\n' "$verified" "$reason"
+            printf 'archive_status=%s provenance=BLOCKED code=%s guest_boot_identity=%s android_acceptance=NOT_RUN\n' "$verified" "$reason" "$guest_boot"
             exit 2
           fi
