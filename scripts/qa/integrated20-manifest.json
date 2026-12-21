@@ -1,0 +1,57 @@
+{
+  "ru.dikora.app.data.backup.BackupMapMergeReceiptTest": [
+    "dfe3cea1936f501362764bf58ca93d0a301d507f",
+    [
+      "mergeCountsOnlyNewPlacesAndReplayCountsZero"
+    ]
+  ],
+  "ru.dikora.app.data.backup.BackupGearWriteReceiptTest": [
+    "de9087665d65e20790a12989cb9ef1bf2b98b8f6",
+    [
+      "rejectedGearSnapshotIsNotAReportedRollbackSuccessOrCountedAsRestored",
+      "unconfirmedGearCommitIsNotCountedEvenWhenNoExceptionEscapesStorage",
+      "confirmedGearWriteKeepsTheExistingSuccessCounts",
+      "fractionalIncomingQuantityCannotReplaceValidLocalGear"
+    ]
+  ],
+  "ru.dikora.app.data.ai.FishingMethodsGuideTest": [
+    "bc73faf7e397d6c5e3474cc570cd86a85df481bb",
+    [
+      "directQuestionHasGroundedDifferenceAndSources",
+      "paraphraseAndMissingReferenceNeverInvent",
+      "legalPriceAndPersonalScopesAreNotHijacked",
+      "comparisonWithPunctuationAndNonBreakingSpaceUsesGuide",
+      "comparisonDoesNotMatchInsideLargerWord",
+      "unicodePunctuationDoesNotBypassPriceAndRegulationExclusions",
+      "cheaperQuestionDoesNotUseMethodsGuide",
+      "explicitCostQuestionDoesNotUseMethodsGuide",
+      "methodsComparisonsStillUseGuideWithOrAndOrdinaryUseOfStoit"
+    ]
+  ],
+  "ru.dikora.app.ui.AiAssistantDraftUiTest": [
+    "4eefe26b38db65749efbc5c39bdb0c7c3e40f47f",
+    [
+      "reviewedRussianFishingQuestionUsesOfflineGuideWithSourcesWithoutModelPreflight"
+    ]
+  ],
+  "ru.dikora.app.ui.HomeMyPlansAccessibilityTest": [
+    "cb76e1b081c9ff2922f0f19942cff1faa2fb0f7d",
+    [
+      "fullUpcomingPlanTitleIsReadableAtDoubleFont",
+      "gateRejectsSingleLineClipEvenWhenSemanticsExposeAllText"
+    ]
+  ],
+  "ru.dikora.app.data.backup.BackupGearMergeSafetyTest": [
+    "f8377901cd6c2d8e1ab2d29d068cdfe9818fd197",
+    [
+      "mergeKeepsARealLocalWriteAtItsAuthoritativeRead",
+      "mergeReceiptsCountOnlyNewItemsAndKitsAndCountZeroOnReplay"
+    ]
+  ],
+  "ru.dikora.app.ui.HomeOfflineShortcutAccessibilityTest": [
+    "aeb5fa3a05a96f36a741d529798bcd3529ca5617",
+    [
+      "offlineMapsShortcutIsAvailableBeforeToolsAndKeepsNetworkOff"
+    ]
+  ]
+}

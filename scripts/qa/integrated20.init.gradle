@@ -1,0 +1,77 @@
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.junit.JUnitOptions
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def taskPath = ':app:testDebugUnitTest'
+def mode = System.getenv('DV_INTEGRATED20_MODE')
+def filtersPath = System.getenv('DV_INTEGRATED20_FILTERS')
+def sdkDir = System.getenv('DV_ROBOLECTRIC_DIR')
+def warm = mode == 'warm'
+if (!(mode in ['warm', 'runtime']) || !filtersPath || !sdkDir) {
+    throw new GradleException('DALVETER integrated20 mode rejected')
+}
+def expected = new File(filtersPath).readLines('UTF-8') as Set
+if (expected.size() != 20) throw new GradleException('DALVETER integrated20 filter set rejected')
+gradle.settingsEvaluated { settings ->
+    def maven = { repos -> repos.findAll { it instanceof MavenArtifactRepository }.collect {
+        it.url.toString().replaceAll('/+$', '')
+    }}
+    def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+    def google = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+    for (repos in [settings.pluginManagement.repositories, settings.dependencyResolutionManagement.repositories]) {
+        def urls = maven(repos)
+        if (!urls.contains(mirror) || !google.any { urls.contains(it) }) {
+            throw new GradleException('DALVETER integrated20 repositories rejected')
+        }
+    }
+}
+gradle.projectsEvaluated {
+    def t = gradle.rootProject.project(':app').tasks.named('testDebugUnitTest', Test).get()
+    t.failFast = false
+    t.ignoreFailures = false
+    t.maxParallelForks = 1
+    t.systemProperty('robolectric.offline', 'true')
+    t.systemProperty('robolectric.dependency.dir', sdkDir)
+    t.testLogging.showStandardStreams = false
+    def x = t.reports.junitXml
+    x.required.set(true)
+    x.outputPerTestCase = false
+    x.mergeReruns.set(false)
+    x.includeSystemOutLog.set(false)
+    x.includeSystemErrLog.set(false)
+}
+def gate = { t ->
+    def x = t.reports.junitXml
+    def report = new File(t.project.layout.buildDirectory.get().asFile, 'test-results/testDebugUnitTest')
+    if (gradle.startParameter.offline == warm || gradle.startParameter.dryRun ||
+        t.dryRun.get() != warm || t.failFast || t.ignoreFailures || !t.enabled ||
+        t.maxParallelForks != 1 || t.testLogging.showStandardStreams ||
+        !(t.options instanceof JUnitOptions) || t.project.plugins.hasPlugin('org.gradle.test-retry') ||
+        t.filter.includePatterns || t.filter.excludePatterns || !t.filter.failOnNoMatchingTests ||
+        (t.filter.commandLineIncludePatterns as Set) != expected ||
+        t.options.includeCategories || t.options.excludeCategories || t.includes || t.excludes ||
+        t.systemProperties['robolectric.offline'] != 'true' ||
+        t.systemProperties['robolectric.dependency.dir'] != sdkDir ||
+        !x.required.get() || x.outputPerTestCase || x.mergeReruns.get() ||
+        x.includeSystemOutLog.get() || x.includeSystemErrLog.get() ||
+        x.outputLocation.get().asFile.canonicalFile != report.canonicalFile) {
+        throw new GradleException('DALVETER integrated20 test configuration rejected')
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    def tests = graph.allTasks.findAll { it instanceof Test }
+    if (tests*.path != [taskPath]) throw new GradleException('DALVETER integrated20 graph rejected')
+    gate(tests[0])
+}
+gradle.taskGraph.beforeTask { t ->
+    if (t.path == taskPath) {
+        gate(t)
+        println(warm ? 'DV_INTEGRATED20_WARM_BEGIN' : 'DV_INTEGRATED20_RUNTIME_BEGIN')
+    }
+}
+gradle.taskGraph.afterTask { t, state ->
+    if (t.path == taskPath && state.executed && !state.skipped &&
+        !state.upToDate && !state.noSource && state.didWork && state.failure == null) {
+        println(warm ? 'DV_INTEGRATED20_WARM_END' : 'DV_INTEGRATED20_RUNTIME_END')
+    }
+}
