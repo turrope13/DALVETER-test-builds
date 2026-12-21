@@ -1,0 +1,190 @@
+"""Synthetic tests only; no Android, Gradle, or network."""
+import hashlib
+import json
+import unittest
+from xml.sax.saxutils import quoteattr
+
+import lint_finding_delta as m
+
+BASE = "/baseline checkout"
+NOW = "/private/OWNER_TOKEN"
+SAMPLE = "app/src/main/java/Q.kt"
+OTHER = "app/src/main/java/Other.kt"
+
+
+def issue(file=SAMPLE, line=7, *, rid="UnusedResources", severity="Warning",
+          message="RAW_MESSAGE_TOKEN", more="", no_location=False):
+    at = ("" if no_location else
+          f"<location file={quoteattr(file)} line='{line}' column='2'/>")
+    return (f"<issue id={quoteattr(rid)} severity={quoteattr(severity)} "
+            f"message={quoteattr(message)}>{at}{more}</issue>")
+
+
+def report(*rows, by="lint 8.7.3"):
+    return ('<?xml version="1.0" encoding="UTF-8"?>'
+            f'<issues format="6" by={quoteattr(by)}>' + "".join(rows) + "</issues>").encode()
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def compare(a, b):
+    return m.compare(a, b, BASE, NOW, digest(a), digest(b))
+
+
+class LintDeltaTests(unittest.TestCase):
+    def group(self, a, b, severity="Warning"):
+        return compare(a, b)[0]["groups"][severity]
+
+    def test_strip_distinct_checkout_roots_and_message_references(self):
+        a = issue(BASE + "/" + SAMPLE, message="At " + BASE + "/" + SAMPLE)
+        b = issue(NOW + "/" + SAMPLE, message="At " + NOW + "/" + SAMPLE)
+        self.assertEqual(self.group(report(a), report(b))["retained"], 1)
+
+    def test_windows_roots_supported_without_casefolding_repo_path(self):
+        a = report(issue(r"C:\base\app\src\main\java\Q.kt"))
+        b = report(issue(r"c:\now\app\src\main\java\Q.kt"))
+        pub, _ = m.compare(a, b, r"c:\base", r"C:\now", digest(a), digest(b))
+        self.assertEqual(pub["groups"]["Warning"]["retained"], 1)
+
+    def test_same_total_different_issue_is_added_and_removed(self):
+        a = report(issue())
+        b = report(issue(rid="NewApi"))
+        x = self.group(a, b)
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+
+    def test_duplicates_use_multiset_not_set(self):
+        k = issue()
+        x = self.group(report(k), report(k, k, k))
+        self.assertEqual((x["added"], x["retained"]), (2, 1))
+
+    def test_changed_location_or_message_never_matches_by_id_alone(self):
+        for changed in (issue(OTHER), issue(line=8), issue(message="changed body")):
+            with self.subTest(changed=changed):
+                x = self.group(report(issue()), report(changed))
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+
+    def test_secondary_location_order_does_not_change_finding(self):
+        a = '<location file="app/First.kt" line="1"/>'
+        b = '<location file="app/Second.kt" line="1"/>'
+        self.assertEqual(self.group(report(issue(more=a+b)), report(issue(more=b+a)))["retained"], 1)
+        self.assertEqual(self.group(report(issue(more=a)), report(issue(more=b)))["added"], 1)
+
+    def test_severity_change_is_not_silently_matched(self):
+        p, _ = compare(report(issue()), report(issue(severity="Error")))
+        self.assertEqual(p["state"], "BLOCKING_FINDINGS")
+        self.assertEqual(p["groups"]["Warning"]["removed"], 1)
+        self.assertEqual(p["groups"]["Error"]["added"], 1)
+
+    def test_informational_alias_normalizes_to_one_severity(self):
+        a = report(issue(severity="Informational"))
+        b = report(issue(severity="Information"))
+        self.assertEqual(self.group(a, b, "Information")["retained"], 1)
+
+    def test_agp_parser_error_is_not_an_ordinary_delta(self):
+        with self.assertRaisesRegex(m.Rejected, "^LINT_INFRA$"):
+            compare(report(), report(issue(rid="ParserError", severity="Error")))
+
+    def test_retained_error_still_blocks(self):
+        x = report(issue(severity="Fatal"))
+        p, _ = compare(x, x)
+        self.assertEqual(p["state"], "BLOCKING_FINDINGS")
+        self.assertEqual(p["groups"]["Fatal"]["retained"], 1)
+
+    def test_new_warning_and_info_are_review_required(self):
+        for sev in ("Warning", "Information"):
+            p, _ = compare(report(), report(issue(severity=sev)))
+            self.assertEqual(p["state"], "REVIEW_REQUIRED")
+
+    def test_only_removed_no_new_comparable_is_not_release_pass(self):
+        p, _ = compare(report(issue()), report())
+        self.assertEqual(p["state"], "NO_NEW_COMPARABLE")
+        self.assertEqual(p["groups"]["Warning"]["removed"], 1)
+
+    def test_unknown_location_counted_not_dropped_or_matched(self):
+        for x in (issue("/external/SECRET_PATH/Foo.kt"), issue("../escape.kt"),
+                  issue(NOW + "-lookalike/app/Q.kt"), issue(no_location=True),
+                  issue("file:///private/secret.kt")):
+            with self.subTest(x=x):
+                j = report(x)
+                p, _ = compare(j, j)
+                g = p["groups"]["Warning"]
+                self.assertEqual((g["baseline_unresolved"], g["current_unresolved"], g["retained"]), (1, 1, 0))
+                self.assertEqual(p["state"], "REVIEW_REQUIRED")
+
+    def test_generated_repo_location_is_not_excluded(self):
+        now = report(issue("app/build/generated/Foo.kt"))
+        self.assertEqual(self.group(report(), now)["added"], 1)
+
+    def test_safe_public_totals_and_private_only_normalized_location(self):
+        current = report(issue(NOW + "/" + SAMPLE, rid="RAW_ISSUE_TOKEN",
+                               message=NOW + "/SECRET_MESSAGE_TOKEN"))
+        public, private = compare(report(), current)
+        for token in ("OWNER_TOKEN", "SECRET_MESSAGE_TOKEN", "RAW_ISSUE_TOKEN", SAMPLE):
+            self.assertNotIn(token, json.dumps(public))
+        self.assertIn(SAMPLE, json.dumps(private))
+        self.assertIn("RAW_ISSUE_TOKEN", json.dumps(private))
+        self.assertNotIn("SECRET_MESSAGE_TOKEN", json.dumps(private))
+        self.assertNotIn("OWNER_TOKEN", json.dumps(private))
+
+    def test_digest_must_match_each_input(self):
+        x = report()
+        with self.assertRaises(m.Rejected):
+            m.compare(x, x, BASE, NOW, digest(x), "0"*64)
+
+    def test_public_cli_errors_never_echo_unknown_args_or_input_paths(self):
+        import contextlib
+        import io
+        for args in (["--unknown-SECRET"], [
+            "--baseline", "/DO_NOT_ECHO/unavailable.xml", "--current", "/DO_NOT_ECHO/current.xml",
+            "--baseline-root", BASE, "--current-root", NOW, "--baseline-sha256", "0"*64,
+            "--current-sha256", "0"*64,
+        ]):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                self.assertEqual(m.main(args), 2)
+            self.assertEqual(json.loads(out.getvalue())["state"], "BLOCKED")
+            self.assertNotIn("SECRET", out.getvalue())
+            self.assertNotIn("DO_NOT_ECHO", out.getvalue())
+            self.assertEqual(err.getvalue(), "")
+
+    def test_parser_rejects_excess_structure_during_parsing(self):
+        with self.assertRaisesRegex(m.Rejected, "^REPORT_STRUCTURE$"):
+            compare(report(), report("<a>"*2000 + "</a>"*2000))
+
+    def test_private_destination_requires_owner_only_without_writing(self):
+        import os
+        mode = os.stat("/tmp").st_mode & 0o7777
+        if mode == 0o700 and os.stat("/tmp").st_uid == os.geteuid():
+            self.skipTest("system temp root is private on this host")
+        with self.assertRaisesRegex(m.Rejected, "^PRIVATE_DESTINATION$"):
+            m.write_private("/tmp/dalveter-never-created.json", {"sensitive": "never written"})
+
+    def test_bad_analyzer_schema_or_unsafe_xml_rejected(self):
+        bad = (
+            report(by="lint 8.8.0"), report(issue(severity="Other")),
+            report(issue(rid="LintError")), report(issue(rid="LintWarning")),
+            b"<?xml version='1.0'?><!DOCTYPE issues [<!ENTITY x 'private'>]><issues/>",
+            b"<issues", report("<foo/>"), report(issue(more="<other/>")),
+            report(issue(more='<location file="app/Foo.kt"><a/></location>')),
+            report(issue(line="999999999")),
+            report(issue(message="x"*(m.MAX_FIELD+1))),
+            b" "*(m.MAX_BYTES+1),
+        )
+        for x in bad:
+            with self.subTest(size=len(x)):
+                with self.assertRaises(m.Rejected):
+                    compare(report(), x)
+
+    def test_public_counts_are_conserved_when_mixed(self):
+        u = issue("/external/no.kt")
+        k = issue()
+        baseline, current = report(u, k, k, issue(OTHER)), report(u, u, k, issue(line=17))
+        d = self.group(baseline, current)
+        self.assertEqual(sum(d[x] for x in ("baseline_unresolved", "retained", "removed")), 4)
+        self.assertEqual(sum(d[x] for x in ("current_unresolved", "retained", "added")), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
