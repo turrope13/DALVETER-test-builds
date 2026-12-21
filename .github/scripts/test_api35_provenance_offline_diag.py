@@ -187,7 +187,6 @@ observe_adb() {
         for malformed in (
             b"Wifi is disabled\nWifi scanning is always available\n",  # cmd wifi status substitute
             b"Wi-Fi is disabled\n",
-            b"Permission Denial: can't dump WifiService\n",
             self.warden_state(b"disa\rbled"),
             self.warden_state(b"dis\x00abled"),
             self.warden_state(b"disabled") + b"Wi-Fi is enabled\n",
@@ -198,6 +197,57 @@ observe_adb() {
         ):
             with self.subTest(malformed=malformed[:50]):
                 self.assertEqual(decode("wifi_runtime", malformed), "UNKNOWN")
+
+    def test_android15_timeout_footer_rejects_both_successful_command_prefixes(self):
+        for kind, service, prefix in (
+            ("wifi_runtime", "wifi", self.warden_state(b"disabled")),
+            ("default", "connectivity", b"Active default network: none\n"),
+        ):
+            with self.subTest(kind=kind):
+                footer = f"\n*** SERVICE '{service}' DUMP TIMEOUT (10000ms) EXPIRED ***\n\n".encode()
+                exact = prefix + footer
+                # A genuine local process exits zero and returns the exact genuine-format Android footer.
+                argv = [sys.executable, "-B", "-c",
+                        f"import sys; sys.stdout.buffer.write({exact!r})"]
+                with patch.object(adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+                    raw = adb_bytes["capture"](argv, 2, adb_bytes["LIMITS"][kind], "/unused",
+                                               service_dump=True)
+                self.assertEqual(raw, exact)
+                self.assertEqual(adb_bytes["classify"](kind, raw), "DUMP_INCOMPLETE")
+                self.assertEqual(adb_bytes["classify"](kind, footer + prefix), "DUMP_INCOMPLETE")
+                crlf = exact.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                self.assertEqual(adb_bytes["classify"](kind, crlf), "DUMP_INCOMPLETE")
+                self.assertEqual(adb_bytes["classify"](kind, prefix + footer.split(b"(")[0] + b"\n"),
+                                 "DUMP_INCOMPLETE")
+                self.assertEqual(adb_bytes["classify"](kind, prefix + b"Permission Denial: PRIVATE\n"),
+                                 "DUMP_INCOMPLETE")
+
+    def test_zero_status_stderr_service_error_is_not_evidence(self):
+        for kind, prefix in (("wifi_runtime", self.warden_state(b"disabled")),
+                             ("default", b"Active default network: none\n")):
+            with self.subTest(kind=kind):
+                argv = [sys.executable, "-B", "-c",
+                        f"import sys; sys.stdout.buffer.write({prefix!r}); "
+                        "sys.stderr.write(\"Error with service 'PRIVATE_NAME' while dumping: PRIVATE\\n\")"]
+                with patch.object(adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+                    self.assertIsNone(adb_bytes["capture"](argv, 2, adb_bytes["LIMITS"][kind], "/unused",
+                                                           service_dump=True))
+
+    def test_runtime_count_is_a_structure_marker_not_a_wifi_state(self):
+        decode = adb_bytes["classify"]
+        disabled = self.warden_state(b"disabled")
+        enabled = self.warden_state(b"enabled")
+        self.assertEqual(decode("wifi_runtime", disabled.replace(b"NumActiveModeManagers: 0",
+                                                                 b"NumActiveModeManagers: 3")), "DISABLED")
+        self.assertEqual(decode("wifi_runtime", enabled), "ENABLED")
+        for marker in (b"", b"NumActiveModeManagers: -1", b"NumActiveModeManagers: unknown",
+                       b"NotNumActiveModeManagers: 0"):
+            with self.subTest(marker=marker):
+                self.assertEqual(decode("wifi_runtime", disabled.replace(b"NumActiveModeManagers: 0", marker)),
+                                 "UNKNOWN")
+        self.assertEqual(decode("wifi_runtime", disabled + b"Wi-Fi is enabled\n"), "UNKNOWN")
+        self.assertEqual(decode("default", b"Active default network: none\nActive default network: 42\n"),
+                         "OFFLINE_POLL_DEFAULT_UNKNOWN")
 
     def test_poll_reads_adb_exit_even_when_output_looks_good(self):
         for slot, expected in (
@@ -233,8 +283,12 @@ observe_adb() {
              "OFFLINE_POLL_WIFI_RUNTIME_TRANSITION DISABLED DISABLING NONE"),
             ("1", "0", "UNKNOWN", "OFFLINE_WITNESSED",
              "OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN DISABLED UNKNOWN NONE"),
+            ("1", "0", "DUMP_INCOMPLETE", "OFFLINE_WITNESSED",
+             "OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE DISABLED INCOMPLETE NONE"),
             ("1", "0", "DISABLED", "OFFLINE_POLL_DEFAULT_PRESENT",
              "OFFLINE_POLL_DEFAULT_PRESENT DISABLED DISABLED PRESENT"),
+            ("1", "0", "DISABLED", "DUMP_INCOMPLETE",
+             "OFFLINE_POLL_DEFAULT_INCOMPLETE DISABLED DISABLED INCOMPLETE"),
             ("1", "0", "DISABLED", "OFFLINE_POLL_DEFAULT_UNKNOWN",
              "OFFLINE_POLL_DEFAULT_UNKNOWN DISABLED DISABLED UNKNOWN"),
             ("1", "0", "DISABLED", "OFFLINE_WITNESSED",
@@ -303,6 +357,14 @@ sleep() { SECONDS=$deadline; }
                 self.assertEqual(classify(0, marker + row + b"a" * 64 + b"\n"), unknown)
                 self.assertEqual(classify(2, marker + row + row + code), unknown)
                 self.assertEqual(classify(2, marker + row + b"OFFLINE_POLL_DEFAULT_READ\n"), unknown)
+        for row, token, parsed in (
+            (b"WIFI_SAMPLE_V1:AFTER_FINGERPRINT:DISABLED:INCOMPLETE:NONE\n",
+             b"OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE\n", "AFTER_FINGERPRINT DISABLED INCOMPLETE NONE"),
+            (b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:DISABLED:INCOMPLETE\n",
+             b"OFFLINE_POLL_DEFAULT_INCOMPLETE\n", "BEFORE_FINGERPRINT DISABLED DISABLED INCOMPLETE"),
+        ):
+            self.assertEqual(classify(2, marker + row + token), (True, token[:-1].decode(), None, parsed))
+            self.assertEqual(classify(0, marker + row + b"a" * 64 + b"\n"), unknown)
         for row in (b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:PRIVATE_SSID:ENABLED:PRESENT\n",
                     b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:DISABLED:NONE\n",
                     b"WIFI_SAMPLE_V1:NOT_A_PHASE:ENABLED:DISABLED:NONE\n"):

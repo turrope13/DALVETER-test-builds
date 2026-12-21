@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1
+  group: p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifi-evidence-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpcomplete-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -795,24 +795,33 @@ jobs:
             shift 2
             python3 -I - "$adb_bin" "$ANDROID_SERIAL" "$budget" "$kind" "$TMPDIR" "$@" 2>/dev/null <<'PYADBEVIDENCE'
           import os, re, resource, stat, subprocess, sys, tempfile
+          from contextlib import ExitStack
           
           LIMITS = dict(boot=128, api=128, abi=128, qemu=128, user=128, airplane=128, wifi=128,
                         wifi_runtime=2 * 1024 * 1024, default=1024 * 1024)
           
-          def capture(argv, seconds, limit, directory):
+          DUMP_KINDS = {"wifi_runtime", "default"}
+
+          def capture(argv, seconds, limit, directory, *, service_dump=False):
               # The child can only write a bounded regular private file, and no raw data reaches Bash.
               def cap_file():
                   resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
               try:
-                  with tempfile.TemporaryFile(mode="w+b", dir=directory) as stream:
+                  with ExitStack() as files:
+                      stream = files.enter_context(tempfile.TemporaryFile(mode="w+b", dir=directory))
+                      err = (files.enter_context(tempfile.TemporaryFile(mode="w+b", dir=directory))
+                             if service_dump else subprocess.DEVNULL)
                       if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                          return None
+                      if service_dump and not stat.S_ISREG(os.fstat(err.fileno()).st_mode):
                           return None
                       outcome = subprocess.run(
                           ["/usr/bin/timeout", "--signal=KILL", f"{seconds}s", *argv],
-                          stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL,
+                          stdin=subprocess.DEVNULL, stdout=stream, stderr=err,
                           preexec_fn=cap_file, check=False,
                       )
-                      if outcome.returncode != 0:
+                      # dumpsys can report a service error on stderr even with a zero process exit.
+                      if outcome.returncode != 0 or (service_dump and os.fstat(err.fileno()).st_size != 0):
                           return None
                       stream.seek(0)
                       return stream.read(limit)
@@ -829,6 +838,15 @@ jobs:
                   return unknown
               if any(row and not row.isprintable() for row in lines):
                   return unknown
+              # Android 15 dumpsys.cpp reports TIMED_OUT in stdout and can still return 0.
+              # Reject this reserved prefix anywhere, without requiring the footer to be complete.
+              if kind in DUMP_KINDS and any(
+                  re.match(r"^ *\*{3} SERVICE '[^']+' DUMP TIMEOUT\b", row)
+                  or row.lstrip().startswith(("Permission Denial:", "Can't find service:",
+                                              "Error with service '", "Failed to create pipe to dump service info for "))
+                  for row in lines
+              ):
+                  return "DUMP_INCOMPLETE"
               if kind == "wifi_runtime":
                   # Android 15 ActiveModeWarden.dump prints a separate Warden state enum; 'cmd wifi status'
                   # is intentionally not used, because it labels every non-ENABLED enum as "disabled".
@@ -836,7 +854,10 @@ jobs:
                   states = [i for i, row in enumerate(lines) if row.lstrip().startswith("Wi-Fi is ")]
                   if (len(heads) != 1 or len(states) != 1 or states[0] != heads[0] + 2
                           or lines[heads[0]] != "Dump of WifiActiveModeWarden"
-                          or not re.fullmatch(r"Current wifi mode: .+", lines[heads[0] + 1])):
+                          or not re.fullmatch(r"Current wifi mode: .+", lines[heads[0] + 1])
+                          # Structural Android 15 Warden sentinel only; scan-only managers may exist.
+                          or states[0] + 1 >= len(lines)
+                          or not re.fullmatch(r"NumActiveModeManagers: [0-9]+", lines[states[0] + 1])):
                       return unknown
                   return {"Wi-Fi is disabled": "DISABLED", "Wi-Fi is enabled": "ENABLED",
                           "Wi-Fi is enabling": "ENABLING", "Wi-Fi is disabling": "DISABLING"}.get(
@@ -864,7 +885,8 @@ jobs:
               adb, serial, budget, kind, directory, *command = sys.argv[1:]
               if budget not in {str(n) for n in range(1, 19)} or kind not in LIMITS:
                   raise SystemExit(2)
-              raw = capture([adb, "-s", serial, *command], int(budget), LIMITS[kind], directory)
+              raw = capture([adb, "-s", serial, *command], int(budget), LIMITS[kind], directory,
+                            service_dump=kind in DUMP_KINDS)
               if raw is None:
                   raise SystemExit(2)
               print(classify(kind, raw))
@@ -1003,7 +1025,11 @@ jobs:
               setting=READ_FAILED
             fi
             if value=$(poll_d "$deadline" wifi_runtime shell dumpsys wifi); then
-              case "$value" in DISABLED|ENABLED|ENABLING|DISABLING) runtime=$value ;; *) runtime=UNKNOWN ;; esac
+              case "$value" in
+                DISABLED|ENABLED|ENABLING|DISABLING) runtime=$value ;;
+                DUMP_INCOMPLETE) runtime=INCOMPLETE ;;
+                *) runtime=UNKNOWN ;;
+              esac
             else
               runtime=READ_FAILED
             fi
@@ -1011,6 +1037,7 @@ jobs:
               case "$value" in
                 OFFLINE_WITNESSED) route=NONE ;;
                 OFFLINE_POLL_DEFAULT_PRESENT) route=PRESENT ;;
+                DUMP_INCOMPLETE) route=INCOMPLETE ;;
                 *) route=UNKNOWN ;;
               esac
             else
@@ -1023,10 +1050,12 @@ jobs:
               UNKNOWN:*) reason=OFFLINE_POLL_WIFI_UNKNOWN ;;
               READ_FAILED:*) reason=OFFLINE_POLL_WIFI_READ ;;
               DISABLED:READ_FAILED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_READ ;;
+              DISABLED:INCOMPLETE:*) reason=OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE ;;
               DISABLED:ENABLED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_ENABLED ;;
               DISABLED:ENABLING:*|DISABLED:DISABLING:*) reason=OFFLINE_POLL_WIFI_RUNTIME_TRANSITION ;;
               DISABLED:UNKNOWN:*) reason=OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN ;;
               DISABLED:DISABLED:READ_FAILED) reason=OFFLINE_POLL_DEFAULT_READ ;;
+              DISABLED:DISABLED:INCOMPLETE) reason=OFFLINE_POLL_DEFAULT_INCOMPLETE ;;
               DISABLED:DISABLED:PRESENT) reason=OFFLINE_POLL_DEFAULT_PRESENT ;;
               DISABLED:DISABLED:UNKNOWN) reason=OFFLINE_POLL_DEFAULT_UNKNOWN ;;
               DISABLED:DISABLED:NONE) reason=OFFLINE_WITNESSED ;;
@@ -1097,6 +1126,7 @@ jobs:
               b"OFFLINE_POLL_WIFI_READ", b"OFFLINE_POLL_WIFI_NOT_ZERO", b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE",
               b"OFFLINE_POLL_WIFI_UNKNOWN", b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
               b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION", b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN",
+              b"OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE", b"OFFLINE_POLL_DEFAULT_INCOMPLETE",
               b"OFFLINE_POLL_DEFAULT_READ", b"OFFLINE_POLL_DEFAULT_PRESENT",
               b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"OFFLINE_POLL_DEADLINE", b"OFFLINE_POLL_UNKNOWN",
               b"GUEST_FINGERPRINT_UNAVAILABLE",
@@ -1104,8 +1134,8 @@ jobs:
           LIMIT = 192
           SAMPLE_PHASES = {b"BEFORE_FINGERPRINT", b"AFTER_FINGERPRINT"}
           SETTINGS = {b"DISABLED", b"ENABLED", b"APM_OVERRIDE", b"APM_DISABLED", b"UNKNOWN", b"READ_FAILED"}
-          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"READ_FAILED"}
-          DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"READ_FAILED"}
+          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"READ_FAILED", b"INCOMPLETE"}
+          DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"READ_FAILED", b"INCOMPLETE"}
           
           def wifi_sample_reason(setting, runtime, route):
               if setting in (b"ENABLED", b"APM_OVERRIDE"):
@@ -1119,9 +1149,11 @@ jobs:
                       b"READ_FAILED": b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"ENABLED": b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
                       b"ENABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION", b"DISABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION",
                       b"UNKNOWN": b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN",
+                      b"INCOMPLETE": b"OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE",
                   }[runtime]
               return {b"READ_FAILED": b"OFFLINE_POLL_DEFAULT_READ", b"PRESENT": b"OFFLINE_POLL_DEFAULT_PRESENT",
-                      b"UNKNOWN": b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"NONE": None}[route]
+                      b"UNKNOWN": b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"INCOMPLETE": b"OFFLINE_POLL_DEFAULT_INCOMPLETE",
+                      b"NONE": None}[route]
 
           def classify(rc, data):
               unavailable = (False, "EVIDENCE_UNAVAILABLE", None, None)
@@ -1195,6 +1227,7 @@ jobs:
               OFFLINE_POLL_AIRPLANE_READ|OFFLINE_POLL_AIRPLANE_NOT_ENABLED|OFFLINE_POLL_AIRPLANE_UNKNOWN|\
               OFFLINE_POLL_WIFI_READ|OFFLINE_POLL_WIFI_NOT_ZERO|OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE|OFFLINE_POLL_WIFI_UNKNOWN|\
               OFFLINE_POLL_WIFI_RUNTIME_READ|OFFLINE_POLL_WIFI_RUNTIME_ENABLED|OFFLINE_POLL_WIFI_RUNTIME_TRANSITION|OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN|\
+              OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE|OFFLINE_POLL_DEFAULT_INCOMPLETE|\
               OFFLINE_POLL_DEFAULT_READ|OFFLINE_POLL_DEFAULT_PRESENT|OFFLINE_POLL_DEFAULT_UNKNOWN|OFFLINE_POLL_DEADLINE|OFFLINE_POLL_UNKNOWN) reason=$candidate ;;
             esac
           fi
@@ -1219,8 +1252,8 @@ jobs:
             if read -r sample_phase sample_setting sample_runtime sample_default sample_extra <"$w/guest-wifi-sample" &&
                [[ "$sample_phase" =~ ^(BEFORE_FINGERPRINT|AFTER_FINGERPRINT)$ &&
                   "$sample_setting" =~ ^(DISABLED|ENABLED|APM_OVERRIDE|APM_DISABLED|UNKNOWN|READ_FAILED)$ &&
-                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED)$ &&
-                  "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED)$ && -z "$sample_extra" ]]; then
+                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED|INCOMPLETE)$ &&
+                  "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED|INCOMPLETE)$ && -z "$sample_extra" ]]; then
               wifi_sample=1
             fi
           fi
