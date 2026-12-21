@@ -213,9 +213,15 @@ integrity pre-offline
 stage=runtime
 rc=0
 sudo timeout --kill-after=5s 1250s /usr/bin/unshare --net --pid --fork --kill-child=KILL -- /bin/sh -ec '
-    [ "$(ip -o link show | wc -l)" -eq 1 ]
-    [ -z "$(ip route show)" ] && [ -z "$(ip -6 route show)" ]
-    ip link set lo up
+    # A failed probe must not look like a successful query with empty output.
+    links=$(ip -o link show) || exit 2
+    [ "$(printf "%s\n" "$links" | wc -l)" -eq 1 ] || exit 2
+    case "$links" in *": lo: "*) ;; *) exit 2 ;; esac
+    ipv4=$(ip route show) || exit 2
+    [ -z "$ipv4" ] || exit 2
+    ipv6=$(ip -6 route show) || exit 2
+    [ -z "$ipv6" ] || exit 2
+    ip link set lo up || exit 2
     umask 022
     printf "%s\n" DV_ARCHIVE15_OFFLINE_NET_OK
     exec "$@"
