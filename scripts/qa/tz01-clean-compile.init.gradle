@@ -1,0 +1,37 @@
+import org.gradle.api.GradleException
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def mode = System.getenv('DV_TZ01_MODE')
+def target = ':app:compileDebugUnitTestKotlin'
+if (!(mode in ['warm', 'offline']) || gradle.startParameter.taskNames != [target] ||
+    gradle.startParameter.dryRun || gradle.startParameter.offline != (mode == 'offline') ||
+    gradle.startParameter.buildCacheEnabled || gradle.startParameter.parallelProjectExecutionEnabled ||
+    gradle.startParameter.maxWorkerCount != 1) {
+    throw new GradleException('TZ01 compile arguments rejected')
+}
+gradle.settingsEvaluated { settings ->
+    def mirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+    def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+    def urls = { repos -> repos.findAll { it instanceof MavenArtifactRepository }.collect {
+        it.url.toString().replaceAll('/+$', '')
+    } }
+    def plugins = urls(settings.pluginManagement.repositories)
+    def dependencies = urls(settings.dependencyResolutionManagement.repositories)
+    if (System.getenv('DALVETER_CI_MAVEN_MIRROR') != '1' || !plugins.contains(mirror) ||
+        !dependencies.contains(mirror) || !officialGoogle.any { plugins.contains(it) } ||
+        !officialGoogle.any { dependencies.contains(it) }) {
+        throw new GradleException('TZ01 repositories rejected')
+    }
+    println('repository_config central_mirror=true android_google_maven=true')
+}
+gradle.taskGraph.whenReady { graph ->
+    def required = ['processDebugResources','kspDebugKotlin','compileDebugKotlin',
+                    'compileDebugJavaWithJavac','kspDebugUnitTestKotlin','compileDebugUnitTestKotlin']
+    if (graph.allTasks.any { it instanceof Test ||
+         it.name ==~ /(?i)(test.*|assemble.*|sign.*|package(debug|release)(androidtest)?|bundle(debug|release))/ } ||
+        !required.every { part -> graph.allTasks.any { t -> t.path == ':app:' + part && t.enabled } }) {
+        throw new GradleException('TZ01 compile-only graph rejected')
+    }
+    println('DV_TZ01_EXACT_COMPILE_GRAPH')
+}
