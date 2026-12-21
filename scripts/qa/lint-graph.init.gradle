@@ -43,6 +43,36 @@ gradle.taskGraph.whenReady { graph ->
         throw new GradleException('DALVETER offline mode rejected')
     }
 }
+def normalLintAbort = { t, state ->
+    // AGP 8.7.3's report worker writes a literal return value; only
+    // AndroidLintTextOutputTask converting ERRNO_ERRORS into its known
+    // abort is a product FAIL. An unrelated final-task exception is BLOCKED.
+    try {
+        def taskClass = t.class
+        String expected = 'com.android.build.gradle.internal.lint.AndroidLintTextOutputTask'
+        while (taskClass != null && taskClass.name != expected) taskClass = taskClass.superclass
+        if (taskClass == null || !t.abortOnError.get()) return false
+        def file = t.returnValueInputFile.get().asFile.toPath().toAbsolutePath().normalize()
+        def build = t.project.layout.buildDirectory.get().asFile.toPath().toAbsolutePath().normalize()
+        if (!file.startsWith(build) ||
+            !java.nio.file.Files.isRegularFile(file,java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
+            file.toRealPath() != file || java.nio.file.Files.size(file) != 1L ||
+            java.nio.file.Files.readString(file,java.nio.charset.StandardCharsets.US_ASCII) != '1') return false
+        def cause = state.failure
+        for (int i=0; i<12 && cause != null; i++) {
+            if (cause.class == RuntimeException &&
+                cause.message?.startsWith('Lint found errors in the project; aborting build.') &&
+                cause.stackTrace.any { frame ->
+                    frame.className == 'com.android.build.gradle.internal.lint.AndroidLintWorkAction$Companion' &&
+                    frame.methodName == 'maybeThrowException'
+                }) return true
+            cause=cause.cause
+        }
+    } catch (Exception ignored) {
+        return false
+    }
+    false
+}
 gradle.taskGraph.beforeTask { t ->
     if (mode != 'runtime') return
     if (t.path == report) println('DV_LINT_REPORT_BEGIN')
@@ -53,5 +83,9 @@ gradle.taskGraph.afterTask { t, state ->
         state.upToDate || (!state.didWork && state.failure == null)) return
     if (t.path == analyze && state.failure == null) println('DV_LINT_ANALYZE_OK')
     if (t.path == report && state.failure == null) println('DV_LINT_REPORT_OK')
-    if (t.path == lint) println(state.failure == null ? 'DV_LINT_FINAL_OK' : 'DV_LINT_FINAL_FAILED')
+    if (t.path == lint) {
+        if (state.failure == null) println('DV_LINT_FINAL_OK')
+        else if (normalLintAbort(t,state)) println('DV_LINT_FINAL_PRODUCT_ERRORS')
+        else println('DV_LINT_FINAL_UNPROVEN_FAILURE')
+    }
 }

@@ -7,9 +7,9 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-a"
+BRANCH="p0-lint-exact-05c03303-20261221-b"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
-PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py")
+PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py")
 
 def validate(text,files):
     d=yaml.load(text,Loader=yaml.BaseLoader)
@@ -42,12 +42,23 @@ def validate(text,files):
                     p=subprocess.run(['bash','-n'],input=body.encode(),capture_output=True,check=True)
                     assert not p.stderr
                     scripts+=1
-    assert scripts==3 and inlines==3,(scripts,inlines)
+    assert scripts==3 and inlines==2,(scripts,inlines)
     assert not any(term in text for term in ('GITHUB_TOKEN','upload-artifact','actions/cache','testDebugUnitTest','workflow_dispatch'))
     assert run['network'].count('"$root/gradle-8.9/bin/gradle"')==2
     assert 'unshare --net --pid' in run['network']
     assert 'args+=(--dry-run)' in run['network'] and 'args=(--offline "${args[@]}")' in run['network']
-    assert 'port=$p' not in run['network'].split('args=(--offline "${args[@]}")')[-1]
+
+    assert '/lint_warm_bridge.py" launch' in run['network']
+    assert run['network'].count('__DV_PORT__')==2
+    assert '__DV_PORT__' not in run['network'].split('args=(--offline "${args[@]}")')[-1]
+    assert 'iptables' not in text and 'ip6tables' not in text
+    assert 'socket.SOCK_SEQPACKET' in files['lint_warm_bridge.py'] and 'socket.send_fds' in files['lint_warm_bridge.py']
+    assert 'DV_LINT_FINAL_PRODUCT_ERRORS' in files['lint-graph.init.gradle']
+    assert 'DV_LINT_FINAL_UNPROVEN_FAILURE' in files['lint-graph.init.gradle']
+    assert 'DV_LINT_FINAL_UNPROVEN_FAILURE' not in files['lint_controller.py']
+    assert "AndroidLintWorkAction$Companion" in files['lint-graph.init.gradle']
+    assert "abortOnError.get()" in files['lint-graph.init.gradle']
+    assert "returnValueInputFile" in files['lint-graph.init.gradle']
     assert 'lint.warm.log' in run['graph'] and 'lint.runtime.log' in run['runtime']
     assert 'lint.exit' in run['runtime'] and 'verify_lint_receipt.py" arm' in run['runtime']
     assert 'integrity" after' in run['post'] and 'pkill' in run['post']

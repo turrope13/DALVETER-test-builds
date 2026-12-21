@@ -23,7 +23,7 @@ def audit_argv(mode, data):
 def markers(stream, code):
     need(type(code) is int and code in (0,1))
     expected = [b"DV_LINT_ANALYZE_OK", b"DV_LINT_REPORT_BEGIN", b"DV_LINT_REPORT_OK",
-                b"DV_LINT_FINAL_BEGIN", b"DV_LINT_FINAL_OK" if code==0 else b"DV_LINT_FINAL_FAILED"]
+                b"DV_LINT_FINAL_BEGIN", b"DV_LINT_FINAL_OK" if code==0 else b"DV_LINT_FINAL_PRODUCT_ERRORS"]
     selected=[]
     total=0
     while line:=stream.readline(1024*1024+1):

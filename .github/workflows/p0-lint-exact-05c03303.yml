@@ -2,7 +2,7 @@
 name: DALVETER exact offline Android Lint
 on:
   push:
-    branches: [p0-lint-exact-05c03303-20261221-a]
+    branches: [p0-lint-exact-05c03303-20261221-b]
 permissions: {}
 concurrency:
   group: dalveter-lint-05c03303-single
@@ -14,8 +14,8 @@ jobs:
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-a' &&
-      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-a' &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-b' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-b' &&
       github.event.created == true &&
       github.event.deleted == false &&
       github.event.forced == false &&
@@ -39,7 +39,7 @@ jobs:
           git init -q --bare "$w/controller.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
           [[ "$(git --git-dir="$w/controller.git" rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
-          for name in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py; do
+          for name in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py lint_warm_bridge.py; do
             git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/$name" >"$w/$name"
           done
           cat >"$w/pin-lint" <<'DALVETER_PINS'
@@ -47,9 +47,10 @@ jobs:
           set -euo pipefail
           cd "$(dirname "$0")"
           sha256sum --check --status <<'PINNED'
-          1ae21967cec560e0240643c43398bcdf93d5f1623dd8f6150cd4ce3900cc57fb  lint_controller.py
-          3343a376c157d830efab348ded695ed1aa7eae53cd4ad5544d41e4509d7e8ea3  lint-graph.init.gradle
+          0e070965434709070257d2f3df25adb6fed1807dbbf3ada90b47b3b298f457ee  lint_controller.py
+          b8ab933804b5f1403503598c2acc3a149c1ad6ead4cbbdd328524550b5030ee1  lint-graph.init.gradle
           79c16d7bb7f6a9fd72e650ff2bfce8948aac56bd16290b7ea1b69841f59a8c11  verify_lint_receipt.py
+          5f25b054d00565e917927b4f7ff0dc327a7fc7f82fb91f99ef2383fe5da947a1  lint_warm_bridge.py
           PINNED
           DALVETER_PINS
           chmod 755 "$w/pin-lint"
@@ -172,54 +173,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$P0"
-          # Bootstrap runs as a dedicated uid with no inherited cloud/Actions credentials.
-          # The UID can use only the single TCP proxy loopback port.
-          uid=$(id -u lintjvm)
-          cat > proxy.py <<'PY'
-          import select,socket,socketserver,threading
-          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org","maven-central.storage-download.googleapis.com"}
-          reported=set()
-          report_lock=threading.Lock()
-          class H(socketserver.StreamRequestHandler):
-              rbufsize=0
-              def handle(self):
-                  req=self.rfile.readline(512).split()
-                  if len(req)!=3 or req[0]!=b"CONNECT": return
-                  host,sep,port=req[1].decode("ascii").partition(":")
-                  if host not in ok or port!="443" or not sep: return
-                  for i in range(32):
-                      if self.rfile.readline(8192)==b"\r\n": break
-                  else: return
-                  with socket.create_connection((host,443),20) as up:
-                      up.settimeout(None)
-                      with report_lock:
-                          if host not in reported:
-                              print("repository_route="+host,flush=True)
-                              reported.add(host)
-                      self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                      sockets=[self.connection,up]
-                      while True:
-                          ready,_,_=select.select(sockets,[],[],120)
-                          if not ready: return
-                          for s in ready:
-                              data=s.recv(65536)
-                              if not data: return
-                              (up if s is self.connection else self.connection).sendall(data)
-          class Server(socketserver.ThreadingTCPServer):
-              daemon_threads=True
-              def handle_error(self,*args): pass
-          with Server(("127.0.0.1",0),H) as server:
-              with open("port","x") as f: print(server.server_address[1],file=f)
-              server.serve_forever()
-          PY
-          python3 proxy.py >"$P0/repository-routes.log" 2>/dev/null &
-          for _ in {1..50}; do test -s port && break; sleep .1; done
-          test -s port
-          port=$(cat port)
-          [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1024 && "$port" -le 65535 ]]
-          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
-          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -o lo -d 127.0.0.1/32 -p tcp --dport "$port" -j ACCEPT
-          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          # No changes to the host firewall and no host TCP proxy. The warm
+          # job will create a fresh loopback-only namespace and broker exact
+          # official CONNECT outbound sockets by a private inherited channel.
+          "$P0/pin-lint"
+          test -x /usr/bin/setpriv
+          test -x /usr/bin/unshare
+          test -x /usr/bin/python3
           cat > runlint <<'SH'
           #!/bin/bash
           set -euo pipefail
@@ -235,11 +195,11 @@ jobs:
           set -o noclobber
           if [[ "$mode" == warm ]]; then
               args+=(--dry-run)
-              p=$(cat "$root/port")
               printf '%s\n' "${args[@]}" >"$root/warm.argv"
               python3 -I "$root/lint_controller.py" check-warm "$root"
-              sudo timeout --kill-after=5s "${limit}s" /bin/sh -ec 'umask 022; exec "$@"' sh "${shared[@]}" "$root/gradle-8.9/bin/gradle" \
-                "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=$p" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=$p" "${args[@]}"
+              sudo timeout --kill-after=5s "${limit}s" /usr/bin/python3 -I "$root/lint_warm_bridge.py" launch "$(id -u)" "$(id -g)" \
+                "${shared[@]}" "$root/gradle-8.9/bin/gradle" \
+                "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=__DV_PORT__" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=__DV_PORT__" "${args[@]}"
           else
               args=(--offline "${args[@]}")
               printf '%s\n' "${args[@]}" >"$root/runtime.argv"
@@ -267,7 +227,7 @@ jobs:
           [[ "$(grep -Fxc 'DV_LINT_INPUT_RESOLUTION_READY' "$P0/lint.warm.log")" == 1 ]]
           test ! -e "$P0/src/app/build/reports/lint-results-debug.xml"
           echo 'lint_graph=READY analysis_execution=NOT_RUN'
-      - name: Verify clean pinned source and inputs after warmup
+      - name: Verify clean pinned source and inputs after isolated warmup
         id: prelint
         shell: bash
         run: |

@@ -14,12 +14,12 @@ class Controller(TestCase):
     def test_sanitized_stdout_is_not_proof(self):
         b=b'DV_LINT_REPORT_BEGIN\nDV_LINT_REPORT_OK\nDV_LINT_FINAL_BEGIN\n'
         ok=b'DV_LINT_FINAL_OK\n'
-        failed=b'DV_LINT_FINAL_FAILED\n'
+        failed=b'DV_LINT_FINAL_PRODUCT_ERRORS\n'
         done=b'DV_LINT_ANALYZE_OK\n'
         for raw,code in [(done+b+ok,0),(done+b+failed,1),(done+b+b'private\n'+failed,1)]:
             ctl.markers(BytesIO(raw),code)
         for raw,code in [(b"",0),(b+ok,0),(done+ok,0),(done+b,0),(done+b+ok,1),
-                         (done+b+failed,0),(done+ok+b,0),(done+b+ok+ok,0),(done+b+ok,2),
+                         (done+b+failed,0),(done+b+b'DV_LINT_FINAL_UNPROVEN_FAILURE\n',1),(done+ok+b,0),(done+b+ok+ok,0),(done+b+ok,2),
                          (done+b+b'DV_LINT_FABRICATED\n'+ok,0),
                          (done+b+b'x'*(1024*1024+1)+ok,0)]:
             with self.assertRaises(ctl.Stop): ctl.markers(BytesIO(raw),code)
