@@ -43,7 +43,15 @@ RED_TYPE = "java.lang.AssertionError"
 RED_MESSAGE = "DALVETER_WEATHER_CONSENT_V1:COLD_OPEN expected:<0> but was:<1>"
 GRAPH = b"DV_WEATHER_CONSENT_EXACT_TEST_GRAPH"
 OFFLINE = b"DV_WEATHER_CONSENT_OFFLINE_NET_OK"
+RUNTIME_BEGIN = b"DV_WEATHER_CONSENT_RUNTIME_BEGIN"
+RUNTIME_END_OK = b"DV_WEATHER_CONSENT_RUNTIME_END_OK"
+RUNTIME_END_FAILED = b"DV_WEATHER_CONSENT_RUNTIME_END_FAILED"
 APP_TASK = b":app:testDebugUnitTest"
+BUILD_FAILURE = b"FAILURE: Build failed with an exception."
+WHAT_WENT_WRONG = b"* What went wrong:"
+TEST_TASK_FAILURE = b"Execution failed for task '" + APP_TASK + b"'."
+TEST_DIAGNOSTIC = b"> There were failing tests. See the report at: "
+CAUSE_LINES = (b"Caused by:", b"Suppressed:")
 BRIDGE = b"DV_WARM_STAGE_"
 
 
@@ -78,35 +86,64 @@ def dir_below(root, *children):
     return root
 
 
-def stage_proof(mode, path):
+def runtime_failure_proof(lines, exit_code, end_marker):
+    # Gradle separates the main error from the "* Try:" suggestions. A test failure
+    # is the sole admissible cause; passing markers or XML alone cannot establish it.
+    clean = [line.strip() for line in lines]
+    failure_headers = [i for i, line in enumerate(clean) if line.startswith(b"FAILURE:")]
+    what = [i for i, line in enumerate(clean) if line == WHAT_WENT_WRONG]
+    tasks = [i for i, line in enumerate(clean) if line.startswith(b"Execution failed for task ")]
+    diagnostics = [i for i, line in enumerate(clean) if line.startswith(b"> There were failing tests.")]
+    failed_task_rows = [line for line in clean if re.fullmatch(rb"> Task \S+ FAILED", line)]
+    need(not any(line.startswith(CAUSE_LINES) for line in clean), "UNATTRIBUTED_GRADLE_CAUSE")
+    if exit_code == 0:
+        need(not (failure_headers or what or tasks or diagnostics or failed_task_rows)
+             and not any(line.startswith(b"BUILD FAILED") for line in clean), "UNEXPECTED_GRADLE_FAILURE")
+        return
+    need(len(failure_headers) == len(what) == len(tasks) == len(diagnostics) == 1
+         and (not failed_task_rows or failed_task_rows == [b"> Task " + APP_TASK + b" FAILED"]),
+         "GRADLE_FAILURE_STANZA_NOT_SOLE")
+    header, why, task, diagnostic = failure_headers[0], what[0], tasks[0], diagnostics[0]
+    need(clean.index(end_marker) < header < why < task < diagnostic
+         and clean[header] == BUILD_FAILURE and clean[task] == TEST_TASK_FAILURE
+         and clean[diagnostic].startswith(TEST_DIAGNOSTIC) and len(clean[diagnostic]) > len(TEST_DIAGNOSTIC),
+         "GRADLE_FAILURE_NOT_TEST_TASK")
+    next_section = next((i for i in range(why + 1, len(clean))
+                         if clean[i].startswith((b"* ", b"BUILD "))), len(clean))
+    need([line for line in clean[why + 1:next_section] if line] == [clean[task], clean[diagnostic]]
+         and not any(line.startswith(b"BUILD SUCCESSFUL") for line in clean), "GRADLE_FAILURE_CAUSE_AMBIGUOUS")
+
+
+def stage_proof(mode, path, *, exit_code=None):
     config = b"repository_config central_mirror=true android_google_maven=true"
+    lines = bounded(path, 64 * 1024 * 1024).splitlines()
+    need(all(len(line) <= 1024 * 1024 for line in lines), "UNEXPECTED_LOG_LINE_SIZE")
     if mode == "offline":
-        wanted = [OFFLINE, GRAPH]
-    else:
-        test_row = APP_TASK + b" SKIPPED" if mode == "graph" else b"> Task " + APP_TASK
-        wanted = [BRIDGE + v for v in (b"LAUNCH", b"NETNS_OK", b"FRONT_OK", b"GRADLE_ATTEMPT")]
-        wanted += [config, GRAPH, test_row, BRIDGE + b"GRADLE_ZERO", BRIDGE + b"SEAL_OK"]
-    rows = []
-    for line in bounded(path, 64 * 1024 * 1024).splitlines():
-        need(len(line) <= 1024 * 1024, "UNEXPECTED_LOG_LINE_SIZE")
-        if mode == "offline":
-            select = line.startswith((b"DV_WEATHER_CONSENT_", BRIDGE))
-        else:
-            select = (line.startswith((BRIDGE, b"DV_WEATHER_CONSENT_", b"repository_config ")) or
-                      line.split(b" ", 1)[0] == APP_TASK or
-                      line.startswith(b"> Task ") and line[7:].split(b" ", 1)[0] == APP_TASK)
-        if select:
-            rows.append(line)
+        need(exit_code in (0, 1), "UNEXPECTED_RUNTIME_EXIT")
+        end_marker = RUNTIME_END_OK if exit_code == 0 else RUNTIME_END_FAILED
+        markers = [line for line in lines if line.startswith((b"DV_WEATHER_CONSENT_", BRIDGE))]
+        need(markers == [OFFLINE, GRAPH, RUNTIME_BEGIN, end_marker], "OFFLINE_TEST_TASK_PROOF_MISSING")
+        runtime_failure_proof(lines, exit_code, end_marker)
+        return
+    test_row = APP_TASK + b" SKIPPED" if mode == "graph" else b"> Task " + APP_TASK
+    wanted = [BRIDGE + v for v in (b"LAUNCH", b"NETNS_OK", b"FRONT_OK", b"GRADLE_ATTEMPT")]
+    wanted += [config, GRAPH, test_row, BRIDGE + b"GRADLE_ZERO", BRIDGE + b"SEAL_OK"]
+    rows = [line for line in lines if
+            line.startswith((BRIDGE, b"DV_WEATHER_CONSENT_", b"repository_config ")) or
+            line.split(b" ", 1)[0] == APP_TASK or
+            line.startswith(b"> Task ") and line[7:].split(b" ", 1)[0] == APP_TASK]
     need(rows == wanted, "ISOLATION_OR_GRAPH_PROOF_MISSING")
 
 
 def is_intended_red(failure):
-    if failure.tag != "failure" or failure.get("type") != RED_TYPE:
+    if failure.tag != "failure" or failure.get("type") != RED_TYPE or len(failure) != 0:
         return False
     if failure.get("message") not in (RED_MESSAGE, RED_TYPE + ": " + RED_MESSAGE):
         return False
     stack = (failure.text or "").splitlines()
     if not stack or stack[0].strip() != RED_TYPE + ": " + RED_MESSAGE:
+        return False
+    if any(line.lstrip().startswith(("Caused by:", "Suppressed:")) for line in stack[1:]):
         return False
     frames = [line.strip() for line in stack[1:] if line.strip().startswith("at ")]
     own = [f for f in frames if f.startswith("at ru.dikora.")]
@@ -176,7 +213,7 @@ def receipt(arm, root):
         raw_exit = bounded(root / "exit", 8)
         need(re.fullmatch(rb"(0|[1-9][0-9]{0,2})\n", raw_exit) is not None, "INVALID_EXIT_RECORD")
         rc = int(raw_exit)
-        stage_proof("offline", root / "test.log")
+        stage_proof("offline", root / "test.log", exit_code=rc)
         output = dir_below(root, "src", "app", "build", "test-results", "testDebugUnitTest")
         expected = {"TEST-" + PREFIX + cls + ".xml" for cls in cases}
         names = {p.name for p in output.iterdir()}

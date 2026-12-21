@@ -83,7 +83,7 @@ jobs:
           done
           printf '%s  %s\n' 'b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770' lint_warm_bridge.py | sha256sum --check --status
           printf '%s  %s\n' '791b4156b2d52bdd05bb4cd5e293110f52abb013c04d8e3cfcf37cf17ffa9ac7' run_weather_cache_consent_arm.sh | sha256sum --check --status
-          printf '%s  %s\n' '28ce9b996bd8c66741fc7d31e680dbf38d220bf7d7b312b86dd5b7ee12fe3af1' verify_weather_cache_consent.py | sha256sum --check --status
+          printf '%s  %s\n' '700faf28d732483b23d4c4e0c60a6ba04b6213dbcc5c13e053aa959c49d35a43' verify_weather_cache_consent.py | sha256sum --check --status
           DALVETER_PINS
           chmod 755 "$w/pin-weather-consent"
           "$w/pin-weather-consent"
@@ -149,6 +149,20 @@ jobs:
                   throw new GradleException('Exact allowlisted method filters required')
               }
               println('DV_WEATHER_CONSENT_EXACT_TEST_GRAPH')
+          }
+          // Observe the actual test task only in the isolated --offline runtime.
+          // Graph and online --test-dry-run warm keep their existing evidence.
+          gradle.taskGraph.beforeTask { task ->
+              if (gradle.startParameter.offline && task.path == ':app:testDebugUnitTest') {
+                  println('DV_WEATHER_CONSENT_RUNTIME_BEGIN')
+              }
+          }
+          gradle.taskGraph.afterTask { task, state ->
+              if (gradle.startParameter.offline && task.path == ':app:testDebugUnitTest' &&
+                  state.executed && !state.skipped && !state.upToDate && !state.noSource &&
+                  (state.didWork || state.failure != null)) {
+                  println(state.failure == null ? 'DV_WEATHER_CONSENT_RUNTIME_END_OK' : 'DV_WEATHER_CONSENT_RUNTIME_END_FAILED')
+              }
           }
           GROOVY
           chmod 644 "$w/sdks.gradle"
