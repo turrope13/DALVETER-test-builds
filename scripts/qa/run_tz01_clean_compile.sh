@@ -158,30 +158,135 @@ chmod -R a-w,go+rX "$w/source.git"
 checkout warm
 
 stage=toolchain
-mkdir -m 700 "$archive" "$w/recovery"
-"${gitclean[@]}" init -q --bare "$w/recovery.git"
-timeout 120s "${gitclean[@]}" --git-dir="$w/recovery.git" fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$recovery" >"$w/recovery-fetch.log" 2>&1
-[[ "$("${gitclean[@]}" --git-dir="$w/recovery.git" rev-parse --verify FETCH_HEAD)" == "$recovery" ]]
-for file in dalveter_verify_toolchain.py dalveter-linux-x64-toolchain.lock.json; do
-    "${gitclean[@]}" --git-dir="$w/recovery.git" cat-file blob "$recovery:scripts/local/$file" > "$w/recovery/$file"
-done
+toolchain_block() {
+    # All arguments come from internal literals or the finite classifier below.
+    printf 'tz01_toolchain=BLOCKED phase=%s reason=%s exit=%d\n' "$1" "$2" "$3"
+    exit "$3"
+}
+toolchain_archive_reason() {
+    /usr/bin/python3 -I - "$1" "$2" <<'PY'
+import os, stat, sys
+phase, path = sys.argv[1:]
+units = {
+    "bootstrap": "BOOTSTRAP", "atomic_publish": "PUBLISH",
+    "zulu17.70.201-ca-jdk17.0.21.1-linux_x64.tar.gz": "JDK",
+    "gradle-8.9-bin.zip": "GRADLE", "platform-35_r02.zip": "SDK_PLATFORM",
+    "build-tools_r34-linux.zip": "SDK_BUILD_TOOLS",
+}
+download = {
+    "download lock differs from the reviewed lock": "LOCK_REJECTED",
+    "unexpected toolchain download lock": "LOCK_REJECTED",
+    "download lock does not match the offline archive pin": "LOCK_REJECTED",
+    "archive transport failed": "TRANSPORT_REJECTED",
+    "archive server did not return HTTP 200": "HTTP_REJECTED",
+    "download URL is not allowed by the pinned HTTPS policy": "URL_REJECTED",
+    "archive redirect is ambiguous or exceeds the limit": "REDIRECT_REJECTED",
+    "archive redirect URL is malformed": "REDIRECT_REJECTED",
+    "archive redirect limit exceeded": "REDIRECT_REJECTED",
+    "archive response length differs from the pin": "BYTES_REJECTED",
+    "archive response body differs from the pinned length": "BYTES_REJECTED",
+    "archive response length or SHA-256 differs from the pin": "BYTES_REJECTED",
+    "archive download deadline exceeded": "TIME_LIMIT",
+    "cannot arm archive download deadline while an alarm is active": "TIMER_UNAVAILABLE",
+    "archive download failed": "OS_ERROR_REDACTED",
+    "archive proxy bypass is not allowed for a pinned HTTPS host": "PROXY_REJECTED",
+    "archive HTTPS proxy requires a configured credential-free HTTP CONNECT route": "PROXY_REJECTED",
+    "archive directory must not be the filesystem root": "DIRECTORY_REJECTED",
+    "unsafe archive directory ownership or write permissions": "DIRECTORY_REJECTED",
+    "archive directory is inside an existing tool or cache directory": "DIRECTORY_REJECTED",
+}
+install = {
+    "install destination is inside an existing tool or cache directory": "DIRECTORY_REJECTED",
+    "install destination is inside an existing tool layout": "DIRECTORY_REJECTED",
+    "unsafe install parent ownership or write permissions": "DIRECTORY_REJECTED",
+    "Linux renameat2 unavailable; refusing non-atomic install": "ATOMIC_PUBLISH_REJECTED",
+    "installed entrypoint is not usable as a file": "ENTRYPOINT_REJECTED",
+}
+result = "TOOL_REJECTED_UNCLASSIFIED"
+try:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+            raise ValueError()
+        data = stream.read(65537)
+        if len(data) != info.st_size:
+            raise ValueError()
+    rows = [line for line in data.decode("utf-8").splitlines() if line.startswith("STOP ")]
+    if len(rows) == 1:
+        unit, sep, message = rows[0][5:].partition(": ")
+        policy = download if phase == "DOWNLOAD" else install if phase == "INSTALL" else {}
+        if sep and unit in units and message in policy:
+            result = units[unit] + "_" + policy[message]
+except (OSError, ValueError, UnicodeError):
+    pass
+print(result)
+PY
+}
+toolchain_action() {
+    local phase=$1 logfile=$2 rc=0 reason
+    shift 2
+    "$@" >"$logfile" 2>&1 || rc=$?
+    if (( rc == 0 )); then return 0; fi
+    case "$rc" in
+        124) reason=TIMEOUT ;;
+        137) reason=KILL_OR_TIMEOUT ;;
+        1) reason=$(toolchain_archive_reason "$phase" "$logfile" 2>/dev/null) || reason=TOOL_REJECTED_UNCLASSIFIED ;;
+        *) reason=CLI_EXECUTION_FAILED ;;
+    esac
+    toolchain_block "$phase" "$reason" "$rc"
+}
+
+mkdir -m 700 "$archive" "$w/recovery" >"$w/toolchain-setup.log" 2>&1 ||
+    toolchain_block RECOVERY_SETUP PRIVATE_DIRECTORY "$?"
+"${gitclean[@]}" init -q --bare "$w/recovery.git" >>"$w/toolchain-setup.log" 2>&1 ||
+    toolchain_block RECOVERY_SETUP GIT_INIT "$?"
+timeout 120s "${gitclean[@]}" --git-dir="$w/recovery.git" fetch -q --no-tags --depth=1 \
+    https://github.com/turrope13/DALVETER.git "$recovery" >"$w/recovery-fetch.log" 2>&1 ||
+    toolchain_block RECOVERY_FETCH GIT_FETCH "$?"
+observed=$("${gitclean[@]}" --git-dir="$w/recovery.git" rev-parse --verify FETCH_HEAD 2>>"$w/recovery-fetch.log") ||
+    toolchain_block RECOVERY_IDENTITY GIT_REF_READ "$?"
+[[ "$observed" == "$recovery" ]] || toolchain_block RECOVERY_IDENTITY SHA_MISMATCH 1
+"${gitclean[@]}" --git-dir="$w/recovery.git" cat-file blob "$recovery:scripts/local/dalveter_verify_toolchain.py" \
+    >"$w/recovery/dalveter_verify_toolchain.py" 2>"$w/recovery-materialize.log" ||
+    toolchain_block RECOVERY_SCRIPT GIT_BLOB "$?"
+"${gitclean[@]}" --git-dir="$w/recovery.git" cat-file blob "$recovery:scripts/local/dalveter-linux-x64-toolchain.lock.json" \
+    >"$w/recovery/dalveter-linux-x64-toolchain.lock.json" 2>>"$w/recovery-materialize.log" ||
+    toolchain_block RECOVERY_LOCK GIT_BLOB "$?"
 (
-    cd "$w/recovery"
-    sha256sum --check --status <<'PINS'
-0d087390131d5040f02448529393d2dfca2595f29f6abf0446c249d62c89aec9  dalveter_verify_toolchain.py
-e962e86be842c0035ddf3b0176343709ff884298330d836cb5e9c3619187b562  dalveter-linux-x64-toolchain.lock.json
-PINS
-    /usr/bin/timeout --kill-after=5s 840s /usr/bin/python3 -I dalveter_verify_toolchain.py --archives "$archive" --download
-    /usr/bin/timeout --kill-after=5s 360s /usr/bin/python3 -I dalveter_verify_toolchain.py --archives "$archive" --install "$tools"
-) >"$w/toolchain.log" 2>&1
-grep -Fxq 'PASS archive download 4/4; archive layout, install, AGP, Robolectric, tests and packaging NOT RUN' "$w/toolchain.log"
-grep -Fxq 'PASS isolated install 4/4; AGP, Robolectric, tests and packaging NOT RUN' "$w/toolchain.log"
-chmod -R a-w,go+rX "$tools"
-(cd "$tools" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$w/toolchain-files.sha256"
-[[ "$("$java/bin/javac" -version 2>&1)" == 'javac 17.0.21.1' ]]
-[[ -s "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/34.0.0/aapt2" ]]
-"$sdk/build-tools/34.0.0/aapt2" version >"$w/aapt2.log" 2>&1
-grep -Fxq 'Android Asset Packaging Tool (aapt) 2.19-10229193' "$w/aapt2.log"
+    cd "$w/recovery" &&
+    printf '%s  %s\n' '0d087390131d5040f02448529393d2dfca2595f29f6abf0446c249d62c89aec9' dalveter_verify_toolchain.py |
+        sha256sum --check --status
+) >"$w/recovery-pin.log" 2>&1 || toolchain_block RECOVERY_SCRIPT SHA256_CHECK "$?"
+(
+    cd "$w/recovery" &&
+    printf '%s  %s\n' 'e962e86be842c0035ddf3b0176343709ff884298330d836cb5e9c3619187b562' dalveter-linux-x64-toolchain.lock.json |
+        sha256sum --check --status
+) >>"$w/recovery-pin.log" 2>&1 || toolchain_block RECOVERY_LOCK SHA256_CHECK "$?"
+(
+    cd "$w/recovery" || toolchain_block RECOVERY_SETUP PRIVATE_CWD "$?"
+    toolchain_action DOWNLOAD "$w/toolchain-download.log" /usr/bin/timeout --kill-after=5s 840s \
+        /usr/bin/python3 -I dalveter_verify_toolchain.py --archives "$archive" --download
+    toolchain_action INSTALL "$w/toolchain-install.log" /usr/bin/timeout --kill-after=5s 360s \
+        /usr/bin/python3 -I dalveter_verify_toolchain.py --archives "$archive" --install "$tools"
+)
+grep -Fxq 'PASS archive download 4/4; archive layout, install, AGP, Robolectric, tests and packaging NOT RUN' \
+    "$w/toolchain-download.log" 2>/dev/null || toolchain_block DOWNLOAD_RECEIPT EXACT_SENTINEL_MISSING "$?"
+grep -Fxq 'PASS isolated install 4/4; AGP, Robolectric, tests and packaging NOT RUN' \
+    "$w/toolchain-install.log" 2>/dev/null || toolchain_block INSTALL_RECEIPT EXACT_SENTINEL_MISSING "$?"
+chmod -R a-w,go+rX "$tools" >"$w/toolchain-seal.log" 2>&1 ||
+    toolchain_block INPUT_SEAL READONLY_MODE "$?"
+(cd "$tools" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) \
+    >"$w/toolchain-files.sha256" 2>>"$w/toolchain-seal.log" ||
+    toolchain_block INPUT_SEAL FILE_MANIFEST "$?"
+jversion=$("$java/bin/javac" -version 2>&1) || toolchain_block JDK_ENTRYPOINT VERSION_COMMAND "$?"
+[[ "$jversion" == 'javac 17.0.21.1' ]] || toolchain_block JDK_ENTRYPOINT VERSION_MISMATCH 1
+[[ -s "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/34.0.0/aapt2" ]] ||
+    toolchain_block SDK_ENTRYPOINT EXPECTED_FILE_UNAVAILABLE 1
+"$sdk/build-tools/34.0.0/aapt2" version >"$w/aapt2.log" 2>&1 ||
+    toolchain_block SDK_ENTRYPOINT VERSION_COMMAND "$?"
+grep -Fxq 'Android Asset Packaging Tool (aapt) 2.19-10229193' "$w/aapt2.log" 2>/dev/null ||
+    toolchain_block SDK_ENTRYPOINT VERSION_MISMATCH "$?"
 printf '%s\n' 'tz01_toolchain=VERIFIED jdk=17.0.21.1 gradle=8.9 agp=8.7.3 kotlin=2.0.21 sdk=35 tools=34.0.0 aapt2=2.19-10229193'
 
 stage=robolectric
