@@ -5,8 +5,8 @@ umask 077
 export PATH=/usr/bin:/usr/sbin:/bin
 export LC_ALL=C.UTF-8
 readonly w="$PWD"
-readonly sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 tree=[object Object]
-readonly user=integrated19jvm home=/home/integratedjvm
+readonly sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 tree=1dc79bbe8f3d5924cb42fc53190683f19c711e07
+readonly user=integrated19jvm home=/home/integrated19jvm
 [[ "$w" =~ ^/tmp/dalveter-integrated19\.[A-Za-z0-9]+$ ]]
 [[ -d "$w" && ! -L "$w" ]]
 : "${JAVA_HOME_17_X64:?}" "${ANDROID_HOME:?}"
@@ -26,6 +26,9 @@ trap 'exit 130' INT
 
 gitclean=(/usr/bin/env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 /usr/bin/git -c credential.helper= -c http.followRedirects=false -c core.hooksPath=/dev/null -c core.fsmonitor=false)
 py=(/usr/bin/python3 -I "$w/verify_integrated19.py")
+# Reject mismatched or malformed source pins before any worker, fetch or Gradle.
+[[ "$sha" =~ ^[0-9a-f]{40}$ && "$tree" =~ ^[0-9a-f]{40}$ ]]
+"${py[@]}" check-source "$sha" "$tree"
 stop_worker() {
     local uid rc=0
     uid=$(id -u "$user") || return 2
@@ -92,8 +95,9 @@ mapfile -t selections < "$w/selectors"
 for tool in /usr/bin/setpriv /usr/bin/unshare /usr/bin/python3 /usr/bin/curl /usr/bin/git; do [[ -x "$tool" ]]; done
 command -v ip >/dev/null
 ! id "$user" >/dev/null 2>&1
-sudo useradd -m -s /usr/sbin/nologin "$user"
+sudo useradd -m -d "$home" -s /usr/sbin/nologin "$user"
 made_user=1
+[[ "$(getent passwd "$user" | cut -d: -f6)" == "$home" ]]
 sudo chmod 700 "$home"
 sudo install -d -o "$user" -g "$user" -m 700 "$home/tmp"
 sudo test ! -e "$home/gradle"

@@ -31,3 +31,12 @@ inputs; and 28/28 real temporary-file receipt fixtures. Unsafe former
 network, umask and malformed SDK hash mutations were rejected. Exact
 combined Gradle, token-free Git fetch, namespace and physical-device
 acceptance were **not run** by this draft.
+
+Held pin/home correction: source tree is the exact hexadecimal Git object
+read independently from the application commit; launcher and verifier
+cross-check it before any fetch, worker, or Gradle startup. Worker creation
+explicitly uses the matching `/home/integrated19jvm` and checks the account's
+actual home. The original Bash identity error was reproduced. The corrected
+launcher passed an exact preflight smoke using deliberately absent tool paths
+to stop before any worker/network; account arguments and mismatches were
+tested with harmless stubbed account commands. No activation.

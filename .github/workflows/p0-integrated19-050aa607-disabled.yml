@@ -87,8 +87,8 @@ jobs:
           done
           cd "$w"
           sha256sum --check --status <<'PINNED'
-          3889a596f66bfc9af35ad17ea785f110dac4aaf2389e44406d375a5d1fe2c95c  run_integrated19.sh
-          5b00e78882569e7bcb0cf644682e51e18b47d97f63d93ce53738d4372da3b6e8  verify_integrated19.py
+          6e43bc451dc650ceb304b2299067fcce9073c8768b0f7648fa31adf6b35f1969  run_integrated19.sh
+          e002b717423c9659122c7fff32b5644931aedc1c7a7b2b36300de14f625e9fad  verify_integrated19.py
           1cbbcb5e58cd6b5b4a952cbfb1f9e5613dd8ca5f69df762a01212ba0b63d32bb  integrated19.init.gradle
           7e77a1527c7cd0a25859a20bc93d9e027d8c09f2189c10e0b73a9ee535d49de1  integrated19-manifest.json
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py

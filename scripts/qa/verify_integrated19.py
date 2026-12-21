@@ -12,7 +12,7 @@ import time
 import xml.etree.ElementTree as ET
 
 SHA = "050aa60761b6c4a0dd88ee9d63c34451b50f6c02"
-TREE = "[object Object]"
+TREE = "1dc79bbe8f3d5924cb42fc53190683f19c711e07"
 MANIFEST = Path(__file__).with_name("integrated19-manifest.json")
 RESULTS = Path("src/app/build/test-results/testDebugUnitTest")
 WARM_MARKERS = (
@@ -183,8 +183,11 @@ def selftest(specs):
     print("integrated19_receipt_selftest=" + str(total) + "/" + str(len(cases)))
 
 def main():
+    need(re.fullmatch(r"[a-f0-9]{40}", SHA) and re.fullmatch(r"[a-f0-9]{40}", TREE))
     specs = load_manifest()
     match sys.argv[1:]:
+        case ["check-source", sha, tree]:
+            need((sha, tree) == (SHA, TREE))
         case ["selftest"]:
             selftest(specs)
         case ["pins"]:
