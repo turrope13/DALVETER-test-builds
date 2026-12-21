@@ -1,0 +1,11 @@
+# Held exact bottom-tab route controller
+
+Source: `turrope13/DALVETER` `90bb9956110b09bbfed8c41f92360c213f586131`, tree `23a691ac30051df124848c652147d7bbf1a4c2b8`, diagnostic Kotlin blob `a023643c8f99afe59e792266500f32fe0f7f2cff`. This is a separate four-case route check. It cannot certify the full map screen, its toolbar, offline overview imagery, Android device touch, or road pixels.
+
+The previous two-case offline entry workflow and common bridge are unchanged. Stage architecture comes from the real [fed7c2a Android API 34 run](https://github.com/turrope13/DALVETER-test-builds/actions/runs/50757840583/job/156629645235): allowlisted sealed graph and test dry-run, separately process- and network-isolated offline runtime, verified distribution/SDK inputs, stale-report quarantine, and exact before/pre-offline/after checkout integrity with no APK/AAB. Runtime additionally requires its fixed loopback-ready marker before the exact task graph marker. No logs, screenshots, packages, or artifact data are uploaded.
+
+The only workflow trigger is a reserved uncreated first-push branch `p0-map-bottom-tab-route-90bb9956-20261221-a`. The job contains a **literal false**. This branch name must never be recreated, reused, or minted before separate authorization. Publish no branch or dispatch for this draft. Independently recheck the branch name, other workflows, approved standard public runner, and all pins if ever reviewed for activation.
+
+Fresh XML must contain exactly the four declared methods. PASS requires a single matching successful witness for each passed method: explicit HOME→MAP pair, fixed mode and input, bounded integer pre-action root geometry, validated local touch center or accepted semantic callback return. Extra, stale and incoherent evidence cannot become PASS. Valid XML failures retain the exact method and observed FAIL/ERROR even if the bounded phase line is absent or invalid; then the phase is UNKNOWN. Unsubstantiated favorable outcomes are UNVERIFIED_PASS; output is bounded and contains no raw XML messages, stack traces, or stdout.
+
+Draft checks: 28 XML/witness fixtures, 11 mocked gate/filesystem cases, 10 workflow Bash bodies parse. Exact Gradle, Robolectric and Actions for this four-case scope: NOT RUN.
