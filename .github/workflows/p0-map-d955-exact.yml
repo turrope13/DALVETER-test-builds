@@ -1,15 +1,16 @@
 name: P0 isolated weather fresh retry with one due-main drain
 on:
   push:
-    branches: [p0-weather-retry-drain-d79a639f-20261221-a]
+    branches: [p0-weather-retry-drain-d79a639f-20261221-b]
 permissions: {}
 jobs:
   map:
     if: >-
       github.repository_id == '1503109573' && github.repository == 'turrope13/DALVETER-test-builds' &&
-      github.event.repository.private == false && github.event_name == 'push' &&
-      github.ref == 'refs/heads/p0-weather-retry-drain-d79a639f-20261221-a' &&
-      github.event.created == true && github.event.deleted == false &&
+      toJSON(github.event.repository.private) == 'false' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/p0-weather-retry-drain-d79a639f-20261221-b' && github.event.ref == github.ref &&
+      toJSON(github.event.created) == 'true' && toJSON(github.event.deleted) == 'false' &&
+      toJSON(github.event.forced) == 'false' &&
       github.event.before == '0000000000000000000000000000000000000000' &&
       github.event.after == github.sha && github.workflow_sha == github.sha && github.run_attempt == 1
     runs-on: ubuntu-24.04
