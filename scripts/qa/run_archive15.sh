@@ -99,7 +99,12 @@ mkdir -m 755 "$w/src"
 timeout 180s "${gitclean[@]}" --git-dir="$w/meta.git" fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha" >"$w/source-fetch.log" 2>&1
 [[ "$("${gitclean[@]}" --git-dir="$w/meta.git" rev-parse --verify FETCH_HEAD)" == "$sha" ]]
 # Similar to Lint G: separate read-only Git metadata; checkout test user can never update it.
-"${gitclean[@]}" --git-dir="$w/meta.git" --work-tree="$w/src" checkout -q --detach FETCH_HEAD >"$w/source-checkout.log" 2>&1
+# The pinned source is public; runner verifiers still need read/traverse access after chown.
+# Apply the public mask only to Git checkout. Open its log under the caller's private mask.
+(
+    umask 022
+    "${gitclean[@]}" --git-dir="$w/meta.git" --work-tree="$w/src" checkout -q --detach FETCH_HEAD
+) >"$w/source-checkout.log" 2>&1
 chmod -R a-w,go+rX "$w/meta.git"
 sudo chown -hR "$user:$user" "$w/src"
 sudo chmod 755 "$w/src"

@@ -87,7 +87,7 @@ jobs:
           done
           cd "$w"
           sha256sum --check --status <<'PINNED'
-          fc9c681abbfa0a3ca106e7dd9f3bd0b05e90745e8c2f7b298dba1acc9f95bdef  run_archive15.sh
+          57485e147e447de6a97542a95eac322f374c58a238da997696343322d67ea9f1  run_archive15.sh
           31c6448e1b314b46d3664c3f57c025ee019ec9af648f6b47ee56920877418782  verify_archive15.py
           cbef3e29d64f83549b47994c036b2426ce135f83da5f03d16a0dbfb4dbc139fc  archive15-manifest.json
           9da43992287a320a0bcd36be6a77fe2a609e456aed90957b9544a4979cd17c6d  archive15.init.gradle
