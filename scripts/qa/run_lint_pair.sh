@@ -56,7 +56,7 @@ finalize() {
         printf '%s\n' 'tz03_lint=BLOCKED stage=CLEANUP_UNVERIFIED'
         exit 2
     fi
-    if [[ -n "$result" && "$rc" =~ ^[01]$ ]]; then
+    if [[ -n "$result" && "$rc" == 2 ]]; then
         printf '%s\n' "$arm_base" "$arm_current" "$result"
         exit "$rc"
     fi
@@ -208,6 +208,7 @@ run_arm() {
     integrity
     inputs
     sudo -n "${py[@]}" absent "$src"
+    sudo -n "${worker[@]}" /bin/sh -eu -c 'test ! -e "$1"; test ! -L "$1"' sh "$area/selected.json"
     sudo -n "${py[@]}" cache "$cache" >"$shadow.cache-before"
     if [[ "$arm" == current ]]; then cmp -s "$vault/baseline.cache-before" "$shadow.cache-before"; fi
 
@@ -229,8 +230,8 @@ run_arm() {
         umask 077
         printf "%s\n" DV_TZ03_LOOPBACK_ONLY
         exec "$@"
-      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "$w/gradle-8.9/bin/gradle" \
-      --offline "${args[@]}" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
+      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "DV_TZ03_SELECTED_PATH=$area/selected.json" "$w/gradle-8.9/bin/gradle" \
+      --offline "${args[@]}" -I "$w/lint-selected-graph.init.gradle" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
     ended=$(/usr/bin/python3 -I -c 'import time;print(time.time_ns())')
     waitlint=$((SECONDS-tick))
     stage_seconds=$waitlint
@@ -248,6 +249,7 @@ run_arm() {
     digest=$("${py[@]}" attest "$shadow.xml" "$log" "$rc")
     [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
     printf '%s\n' "$digest" >"$shadow.sha256"
+    (set -o noclobber; sudo -n "${py[@]}" selected-copy "$area/selected.json" "$started" "$ended" >"$shadow.selected")
     case "$arm" in
       baseline) printf -v arm_base 'tz03_arm=baseline sha=%s tree=%s warm_seconds=%d offline_seconds=%d gradle_exit=%d report_sha256=%s' "$source" "$tree" "$waitwarm" "$waitlint" "$rc" "$digest" ;;
       current) printf -v arm_current 'tz03_arm=current sha=%s tree=%s warm_seconds=%d offline_seconds=%d gradle_exit=%d report_sha256=%s' "$source" "$tree" "$waitwarm" "$waitlint" "$rc" "$digest" ;;
@@ -263,11 +265,13 @@ run_arm() {
 run_arm baseline "$baseline" "$baseline_tree" dvltbase
 run_arm current "$current" "$current_tree" dvltcur
 arm=pair
-stage=compare
-compare_rc=0
-/usr/bin/python3 -I "$w/lint_finding_delta.py" --baseline "$vault/baseline.xml" --current "$vault/current.xml" \
-    --baseline-root "$w/baseline/src" --current-root "$w/current/src" \
-    --baseline-sha256 "$(cat "$vault/baseline.sha256")" --current-sha256 "$(cat "$vault/current.sha256")" \
-    >"$vault/delta.json" 2>"$vault/delta.err" || compare_rc=$?
-result=$("${py[@]}" safe-compare "$vault/delta.json" "$compare_rc")
-exit "$compare_rc"
+stage=selected_comparability
+selection=$("${py[@]}" selected-pair "$vault/baseline.selected" "$vault/current.selected")
+case "$selection" in
+    DECLARED_SELECTION_EQUAL|DECLARED_SELECTION_DIFFERENT|DECLARED_SELECTION_INCOMPLETE) ;;
+    *) exit 2 ;;
+esac
+# This does not account for all detached/transformed AGP Lint worker inputs.
+# Matching declared configurations and the artifact inventory do not prove complete parity.
+printf -v result 'tz03_lint=BLOCKED coverage=PARTIAL_PUBLIC_VARIANT_CONFIGURATIONS selected=%s inventory=EXACT_MATCH comparator=NOT_RUN' "$selection"
+exit 2

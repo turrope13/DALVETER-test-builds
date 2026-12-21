@@ -1,0 +1,195 @@
+// Advisory read-only witness for AGP 8.7.3's public component configurations.
+// It neither attests detached Lint worker configurations nor runs a new task.
+import groovy.json.JsonOutput
+import org.gradle.api.Action
+import org.gradle.api.Named
+import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+
+final def expected = [
+    debug: ['debugCompileClasspath', 'debugRuntimeClasspath'],
+    debugAndroidTest: ['debugAndroidTestCompileClasspath', 'debugAndroidTestRuntimeClasspath'],
+    debugUnitTest: ['debugUnitTestCompileClasspath', 'debugUnitTestRuntimeClasspath'],
+]
+final def analyzers = [
+    ':app:lintAnalyzeDebug', ':app:lintAnalyzeDebugAndroidTest', ':app:lintAnalyzeDebugUnitTest',
+] as Set
+final def scope = [:]
+final def analyzed = [] as Set
+def ambiguousScope = false
+final def source = 'agp-public-variant-configurations-v1'
+final def require = { good -> if (!good) throw new IllegalStateException('fixed witness rejection') }
+final def text = { obj ->
+    require(obj instanceof String && obj.size() in (1..512) &&
+            (obj ==~ /[\x20-\x7e]+/) && !obj.contains('/') && !obj.contains('\\'))
+    obj
+}
+final def sorted = { values ->
+    require(values.size() <= 16384)
+    long size = 0
+    def list = values.collect {
+        def encoded = JsonOutput.toJson(it)
+        size += encoded.length()
+        require(encoded.length() <= 1024**2 && size <= 4L * 1024**2)
+        encoded
+    }
+    require(list.size() == list.toSet().size())
+    list.sort()
+    list
+}
+final def componentKey = { id ->
+    if (id instanceof ModuleComponentIdentifier) {
+        return ['module', text(id.group), text(id.module), text(id.version)]
+    }
+    // Only the local, pinned application project can produce per-arm bytes.
+    require(id instanceof ProjectComponentIdentifier && id.build.buildPath == ':' && id.projectPath == ':app')
+    ['project-output', ':app']
+}
+final def attrs = { container ->
+    require(container.keySet().size() <= 64)
+    sorted(container.keySet().collect { key ->
+        def value = container.getAttribute(key)
+        def typed
+        if (value instanceof Named) typed = ['named', text(value.name)]
+        else if (value instanceof Enum) typed = ['enum', text(value.name())]
+        else if (value instanceof Boolean) typed = ['bool', value]
+        else if (value instanceof Integer || value instanceof Long) typed = ['int', value]
+        else typed = ['string', text(value)]
+        [text(key.name), text(key.type.getName()), typed]
+    })
+}
+def variantKey
+variantKey = { variant, int depth ->
+    require(depth <= 2 && variant.capabilities.size() <= 64)
+    def capabilities = sorted(variant.capabilities.collect { cap ->
+        [text(cap.group), text(cap.name), cap.version == null ? null : text(cap.version)]
+    })
+    def external = variant.externalVariant
+    [componentKey(variant.owner), text(variant.displayName), attrs(variant.attributes),
+     capabilities, external.isPresent() ? variantKey(external.get(), depth + 1) : null]
+}
+final def observation = { configuration, Path cache, Map memo, long[] total ->
+    require(configuration.state == Configuration.State.RESOLVED)
+    def incoming = configuration.incoming
+    def results = incoming.resolutionResult
+    def root = results.root
+    require(componentKey(root.id) == ['project-output', ':app'])
+    def all = results.allComponents
+    require(all.size() > 0 && all.size() <= 4096 && results.allDependencies.size() <= 16384)
+    require(results.allDependencies.every { it instanceof ResolvedDependencyResult })
+    def edge = { origin, d ->
+        require(d instanceof ResolvedDependencyResult)
+        [origin, text(d.requested.displayName), componentKey(d.selected.id), variantKey(d.resolvedVariant, 0), d.constraint]
+    }
+    def graph = sorted(all.findAll { it.id != root.id }.collect { c ->
+        require(c.variants.size() > 0 && c.variants.size() <= 64)
+        [componentKey(c.id), sorted(c.variants.collect { v ->
+            def key = variantKey(v, 0)
+            def dependencies = c.getDependenciesForVariant(v)
+            require(dependencies.size() <= 1024)
+            [key, sorted(dependencies.collect { d -> edge(key, d) })]
+        })]
+    })
+    def rootEdges = sorted(root.dependencies.collect { d -> edge(['root', ':app'], d) })
+    def set = incoming.artifacts
+    require(set.failures.isEmpty() && set.artifacts.size() <= 4096)
+    def artifacts = sorted(set.artifacts.collect { artifact ->
+        def id = componentKey(artifact.id.componentIdentifier)
+        def v = variantKey(artifact.variant, 0)
+        Path p = artifact.file.toPath().toAbsolutePath().normalize()
+        if (id[0] == 'project-output') return [id, v, text(p.fileName.toString()), 'logical']
+        require(p.startsWith(cache) && p.toRealPath() == p)
+        def relative = cache.relativize(p)
+        require(relative.nameCount == 5 && (0..2).every { i -> relative.getName(i).toString() == id[i + 1] } &&
+                (relative.getName(3).toString() ==~ /[0-9a-f]{40}/))
+        if (!memo.containsKey(p)) {
+            def before = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
+            require(before.isRegularFile() && before.size() > 0 && before.size() <= 256 * 1024**2)
+            total[0] += before.size()
+            require(total[0] <= 4L * 1024**3)
+            def hash = MessageDigest.getInstance('SHA-256')
+            Files.newInputStream(p, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS).withCloseable { stream ->
+                byte[] bytes = new byte[65536]
+                long n = 0
+                int got
+                while ((got = stream.read(bytes)) > 0) {
+                    n += got
+                    require(n <= before.size())
+                    hash.update(bytes, 0, got)
+                }
+                require(n == before.size())
+            }
+            def after = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
+            require(before.fileKey() != null && before.fileKey() == after.fileKey() &&
+                    before.lastModifiedTime() == after.lastModifiedTime() && before.size() == after.size())
+            memo[p] = hash.digest().encodeHex().toString()
+        }
+        [id, v, text(p.fileName.toString()), memo[p]]
+    })
+    require(!graph.isEmpty() && !artifacts.isEmpty())
+    [request_attrs: attrs(configuration.attributes), root_edges: rootEdges, graph: graph, artifacts: artifacts]
+}
+
+gradle.beforeProject { project ->
+    if (project.path == ':app') project.pluginManager.withPlugin('com.android.application') {
+        def variants = project.extensions.getByName('androidComponents')
+        variants.onVariants(variants.selector().withName('debug'), { variant ->
+            variant.components.each { component ->
+                if (expected.containsKey(component.name)) {
+                    [compile: component.compileConfiguration, runtime: component.runtimeConfiguration].each { role, cfg ->
+                        String key = "${component.name}:${role}"
+                        if (scope.containsKey(key)) ambiguousScope = true
+                        else scope[key] = cfg
+                    }
+                }
+            }
+        } as Action)
+    }
+}
+
+gradle.taskGraph.afterTask { task, state ->
+    if (analyzers.contains(task.path) && state.executed && state.didWork &&
+        !state.skipped && !state.noSource && !state.upToDate && state.failure == null) analyzed.add(task.path)
+    if (task.path != ':app:lintDebug') return
+    // Fail this witness, not the historical Lint task/exit classification, on any unsupported shape.
+    try {
+        require(gradle.startParameter.offline && gradle.startParameter.taskNames == [':app:lintDebug'])
+        def blocked = [schema: source, status: 'PARTIAL_UNOBSERVED_SCOPE']
+        def receipt = blocked
+        def roles = expected.collectMany { n, names -> ["${n}:compile".toString(), "${n}:runtime".toString()] }
+        if (!ambiguousScope && analyzed == analyzers && scope.keySet() == roles.toSet() &&
+            expected.every { n, names ->
+                scope["${n}:compile".toString()].name == names[0] && scope["${n}:runtime".toString()].name == names[1]
+            } && scope.values().every { c -> c.state == Configuration.State.RESOLVED }) {
+            // State of *all* scopes was already resolved by original task graph before we query any artifacts.
+            Path cache = Path.of(System.getenv('GRADLE_USER_HOME'), 'caches', 'modules-2', 'files-2.1').toRealPath()
+            def map = new TreeMap()
+            def memo = [:]
+            long[] total = [0L] as long[]
+            try {
+                roles.each { role -> map[role] = observation(scope[role], cache, memo, total) }
+                receipt = [schema: source, status: 'PARTIAL_SELECTED_DECLARED_CLASSPATHS', configurations: map]
+            } catch (Exception rejected) {
+                receipt = [schema: source, status: 'PARTIAL_UNSUPPORTED_SELECTION']
+            }
+        }
+        byte[] raw = (JsonOutput.toJson(receipt) + '\n').getBytes(StandardCharsets.UTF_8)
+        require(raw.length <= 8 * 1024**2)
+        Path output = Path.of(System.getenv('DV_TZ03_SELECTED_PATH'))
+        Files.createFile(output, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString('rw-------')))
+        Files.write(output, raw, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+    } catch (Exception rejected) {
+        // No arbitrary error, path, coordinate, or Gradle line leaves the private log.
+        // Missing/malformed witness is independently blocked by the controller.
+    }
+}

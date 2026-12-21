@@ -156,10 +156,77 @@ def compare_args(path, rc):
     print(json.dumps(payload, sort_keys=True, separators=(",", ":")))
 
 
+SELECTED_LIMIT = 8 * 1024**2
+SELECTED_SCHEMA = "agp-public-variant-configurations-v1"
+SCOPES = {f"{part}:{kind}" for part in ("debug", "debugAndroidTest", "debugUnitTest")
+          for kind in ("compile", "runtime")}
+STATES = {"PARTIAL_UNOBSERVED_SCOPE", "PARTIAL_UNSUPPORTED_SELECTION",
+          "PARTIAL_MISSING_WITNESS", "PARTIAL_SELECTED_DECLARED_CLASSPATHS"}
+
+
+def selected_shape(raw):
+    need(raw.endswith(b"\n") and b"\n" not in raw[:-1])
+    def unique(pairs):
+        values = dict(pairs)
+        need(len(values) == len(pairs))
+        return values
+    doc = json.loads(raw, object_pairs_hook=unique)
+    need(type(doc) is dict and doc.get("schema") == SELECTED_SCHEMA and doc.get("status") in STATES)
+    if doc["status"] != "PARTIAL_SELECTED_DECLARED_CLASSPATHS":
+        need(set(doc) == {"schema", "status"})
+        return doc["status"]
+    need(set(doc) == {"schema", "status", "configurations"} and type(doc["configurations"]) is dict and
+         set(doc["configurations"]) == SCOPES)
+    for graph in doc["configurations"].values():
+        need(type(graph) is dict and set(graph) == {"request_attrs", "root_edges", "graph", "artifacts"})
+        for kind, rows in graph.items():
+            need(type(rows) is list and 0 < len(rows) <= 16384 and
+                 all(type(row) is str and 0 < len(row) <= 1024**2 for row in rows))
+            need(rows == sorted(set(rows)))
+            for row in rows:
+                value = json.loads(row)
+                need(type(value) is list)
+                if kind == "artifacts":
+                    need(len(value) == 4 and type(value[0]) is list and type(value[1]) is list and
+                         type(value[2]) is str and 0 < len(value[2]) <= 512 and
+                         "/" not in value[2] and "\\" not in value[2])
+                    if value[0] == ["project-output", ":app"]:
+                        need(value[3] == "logical")
+                    else:
+                        need(len(value[0]) == 4 and value[0][0] == "module" and
+                             type(value[3]) is str and re.fullmatch(r"[0-9a-f]{64}", value[3]))
+    return doc["status"]
+
+
+def selected_copy(path, started, ended):
+    # Only publishes the bytes into a runner-owned private redirection.
+    failure = (json.dumps({"schema": SELECTED_SCHEMA, "status": "PARTIAL_MISSING_WITNESS"}) + "\n").encode()
+    try:
+        p = Path(path)
+        need(p.is_absolute() and p.parent.resolve(strict=True) == p.parent)
+        raw, st = checked_file(p, SELECTED_LIMIT)
+        need(stat.S_IMODE(st.st_mode) == 0o600 and 0 < int(started) <= st.st_mtime_ns <= int(ended))
+        selected_shape(raw)
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        raw = failure
+    sys.stdout.buffer.write(raw)
+
+
+def selected_pair(baseline, current):
+    a, _ = checked_file(baseline, SELECTED_LIMIT)
+    b, _ = checked_file(current, SELECTED_LIMIT)
+    s, t = selected_shape(a), selected_shape(b)
+    if s == t == "PARTIAL_SELECTED_DECLARED_CLASSPATHS":
+        print("DECLARED_SELECTION_EQUAL" if a == b else "DECLARED_SELECTION_DIFFERENT")
+    else:
+        print("DECLARED_SELECTION_INCOMPLETE")
+
+
 def main():
     op, *args = sys.argv[1:]
     operations = {"absent": (1, absent), "copy": (3, read_report), "attest": (3, attest),
-                  "cache": (1, cache_manifest), "budget": (3, budget), "safe-compare": (2, compare_args)}
+                  "cache": (1, cache_manifest), "budget": (3, budget), "safe-compare": (2, compare_args),
+                  "selected-copy": (3, selected_copy), "selected-pair": (2, selected_pair)}
     size, f = operations[op]
     need(len(args) == size)
     f(*args)
