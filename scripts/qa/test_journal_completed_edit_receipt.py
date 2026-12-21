@@ -50,18 +50,20 @@ class JournalFailureReceiptTest(unittest.TestCase):
     def frame(self, method, line):
         return f"\tat app//{self.suite}.{method}(JournalCompletedEditUiTest.kt:{line})\n"
 
-    def observed_failure(self, stack, typ=None, phase=None):
+    def observed_failure(self, stack, typ=None, phase=None, case=None):
+        case = self.primary if case is None else case
         typ = self.red_type if typ is None else typ
         phase = self.red if phase is None else phase
         message = f"{typ}: JOURNAL_COMPLETED_EDIT:{phase}"
         report = ET.Element(
             "testsuite", name=self.suite, tests="2", failures="1", errors="0", skipped="0"
         )
-        primary = ET.SubElement(report, "testcase", name=self.primary, classname=self.suite)
-        failure = ET.SubElement(primary, "failure", type=typ, message=message)
-        if stack is not None:
-            failure.text = message + "\n" + stack
-        ET.SubElement(report, "testcase", name=self.legacy, classname=self.suite)
+        for method in (self.primary, self.legacy):
+            node = ET.SubElement(report, "testcase", name=method, classname=self.suite)
+            if method == case:
+                failure = ET.SubElement(node, "failure", type=typ, message=message)
+                if stack is not None:
+                    failure.text = message + "\n" + stack
         fd = os.memfd_create("journal-receipt-fixture")
         try:
             xml = ET.tostring(report, encoding="utf-8")
@@ -78,9 +80,12 @@ class JournalFailureReceiptTest(unittest.TestCase):
         finally:
             os.close(fd)
         self.assertEqual(state, "EXACT")
-        self.assertEqual(cases, {self.primary: "FAIL", self.legacy: "PASS"})
+        self.assertEqual(cases, {
+            self.primary: "FAIL" if case == self.primary else "PASS",
+            self.legacy: "FAIL" if case == self.legacy else "PASS",
+        })
         self.assertEqual(self.receipt["verdict"](state, cases, 1), ("FAIL", 1))
-        return witnesses[self.primary]
+        return witnesses[case]
 
     def test_exact_red_has_direct_guard_throw(self):
         phase, context = self.observed_failure(
@@ -123,6 +128,46 @@ class JournalFailureReceiptTest(unittest.TestCase):
         phase, context = self.observed_failure(None, self.suite + "$PhaseWitness", "INVALID_REASON")
         self.assertEqual(phase, "INVALID_REASON")
         self.assertEqual(context["frame"], "UNKNOWN")
+
+
+    def test_pinned_ranges_include_both_boundaries(self):
+        for case, method, low, high, expected in (
+            (self.primary, "<init>", 42, 56, "TEST_CONSTRUCTION_FRAME"),
+            (self.legacy, "closeDb", 58, 58, "DB_CLEANUP_FRAME"),
+            (self.primary, self.primary, 60, 84, "PRIMARY_BODY_FRAME"),
+            (self.legacy, self.legacy, 86, 101, "LEGACY_BODY_FRAME"),
+            (self.primary, "assertSaveDisabledAfterInvalidStartAccepted", 137, 163, "SAVE_CHECK_FRAME"),
+            (self.primary, "pickStartDate", 175, 193, "DATE_HELPER_FRAME"),
+            (self.legacy, "saveAndSeeNote", 195, 205, "SAVE_HELPER_FRAME"),
+            (self.primary, "openCompletedEdit", 207, 244, "FIXTURE_FRAME"),
+            (self.legacy, "openCompletedEdit", 245, 254, "MOUNT_FRAME"),
+            (self.primary, "openCompletedEdit", 255, 261, "EDIT_ENTRY_FRAME"),
+        ):
+            for line in dict.fromkeys((low, high)):
+                with self.subTest(case=case, method=method, line=line):
+                    phase, context = self.observed_failure(
+                        self.frame(method, line), self.suite + "$PhaseWitness", "FIXTURE_READ", case=case
+                    )
+                    self.assertEqual(phase, "FIXTURE_READ")
+                    self.assertEqual(context["frame"], expected)
+
+    def test_gap_or_unmapped_site_does_not_fall_through_to_later_frame(self):
+        for method, line in (
+            ("<init>", 41), ("<init>", 57), ("closeDb", 57), ("closeDb", 59),
+            (self.primary, 59), (self.primary, 85), (self.legacy, 85), (self.legacy, 102),
+            ("assertSaveDisabledAfterInvalidStartAccepted", 136),
+            ("assertSaveDisabledAfterInvalidStartAccepted", 164),
+            ("pickStartDate", 174), ("pickStartDate", 194),
+            ("saveAndSeeNote", 194), ("saveAndSeeNote", 206),
+            ("openCompletedEdit", 206), ("openCompletedEdit", 262),
+            ("unmappedHelper", 245),
+        ):
+            case = self.legacy if method == self.legacy else self.primary
+            with self.subTest(case=case, method=method, line=line):
+                _, context = self.observed_failure(
+                    self.frame(method, line) + self.frame("openCompletedEdit", 207), case=case
+                )
+                self.assertEqual(context["frame"], "UNKNOWN")
 
 
 if __name__ == "__main__":

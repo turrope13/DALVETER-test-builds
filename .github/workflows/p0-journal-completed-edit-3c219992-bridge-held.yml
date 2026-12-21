@@ -811,7 +811,9 @@ jobs:
                           if low <= number <= high:
                               result["frame"] = code
                               # The red phase needs the direct throw site, not a matching caller.
-                          return result, depth == 0 and code == "SAVE_CHECK_FRAME" and number == GUARD_RED_THROW_LINE
+                              return result, (
+                                  depth == 0 and code == "SAVE_CHECK_FRAME" and number == GUARD_RED_THROW_LINE
+                              )
                       # A real but unmapped position (for example an inline SMAP line)
                       # is UNKNOWN. A later caller cannot speak for this first own frame.
                       break
