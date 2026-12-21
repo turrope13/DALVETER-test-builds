@@ -1,7 +1,7 @@
 name: P0 isolated weather favorite and late GPS JVM evidence
 on:
   push:
-    branches: [p0-weather-gps-favorite-milestones-20261221-04a]
+    branches: [p0-weather-gps-due-f6ca2907-20261221-06a]
 permissions: {}
 jobs:
   map:
@@ -23,8 +23,8 @@ jobs:
           phase=$1
           case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
           w=$(dirname "$0")
-          sha=24e2ab68209337c74fe4af9896ab44dfd20468a8
-          tree=7ae01292e46fbdd77abe506f376f58d9e43060d6
+          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
+          tree=04b7ec6abd274f255cde609cfed2083b8db3b7b9
           head_ok=UNAVAILABLE
           tree_ok=UNAVAILABLE
           tracked_ok=UNAVAILABLE
@@ -68,7 +68,7 @@ jobs:
           chmod 755 "$w/integrity"
           sudo useradd -m -s /usr/sbin/nologin mapjvm
           sudo chmod 700 /home/mapjvm
-          sha=24e2ab68209337c74fe4af9896ab44dfd20468a8
+          sha=f6ca2907a1f42ec405a418889d90ab0a8939387d
           mkdir "$w/src"
           git init -q --bare "$w/meta.git"
           env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           mkdir sdks
-          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '24e2ab68209337c74fe4af9896ab44dfd20468a8:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show 'f6ca2907a1f42ec405a418889d90ab0a8939387d:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
           echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
           fetch_sdk() {
             local api=$1 version=$2 file pin host part url status rc verdict
@@ -584,9 +584,13 @@ jobs:
               "PRE_B_FAVORITE:PRE_B_ROW",
               "PRE_B_RECENCY:PRE_B_FAVORITE",
               "PRE_LOCATION_COUNT:PRE_B_RECENCY",
-              "PRE_LISTENER_COUNT:PRE_LOCATION_COUNT",
-              "FIX_DELIVER:PRE_LISTENER_COUNT",
-              "C_STORED:FIX_DELIVER",
+              "PRE_FIX_STARTED:PRE_LOCATION_COUNT",
+              "PRE_LISTENER_COUNT:PRE_FIX_STARTED",
+              "PRE_LISTENER_IDENTITY:PRE_LISTENER_COUNT",
+              "FIX_DELIVER:PRE_LISTENER_IDENTITY",
+              "MAIN_DUE_DRAIN:FIX_DELIVER",
+              "MAIN_DUE_WINDOW:MAIN_DUE_DRAIN",
+              "C_STORED:MAIN_DUE_WINDOW",
               "POST_REQUEST_PRESENT:C_STORED",
               "POST_REQUEST_ENABLED:POST_REQUEST_PRESENT",
               "POST_LISTENER_CLEARED:POST_REQUEST_ENABLED",
@@ -744,7 +748,7 @@ jobs:
                       state = "REPORT_EXIT_MISMATCH"
               status, code = verdict(state,statuses,rc)
               totals = Counter(statuses.values())
-              receipt = {"scope":"weather_gps_favorite_milestones_one","status":status,"state":state,
+              receipt = {"scope":"weather_gps_favorite_due_f6ca2907_one","status":status,"state":state,
                   "gradle_exit":rc if rc is not None else "UNAVAILABLE", "reports":reports,
                   "executed":totals["PASS"] + totals["FAIL"] + totals["ERROR"],
                   "totals": {k:totals[k] for k in ("PASS","FAIL","ERROR","SKIP")}}
