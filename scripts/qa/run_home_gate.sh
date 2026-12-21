@@ -104,10 +104,19 @@ mkdir -m 755 "$w/src"
 timeout 180s "${gitclean[@]}" --git-dir="$w/meta.git" fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha" >"$w/source-fetch.log" 2>&1
 [[ "$("${gitclean[@]}" --git-dir="$w/meta.git" rev-parse --verify FETCH_HEAD)" == "$sha" ]]
 # Similar to Lint G: separate read-only Git metadata; checkout test user can never update it.
-"${gitclean[@]}" --git-dir="$w/meta.git" --work-tree="$w/src" checkout -q --detach FETCH_HEAD >"$w/source-checkout.log" 2>&1
+# The pinned source is public; runner verifiers still need read/traverse access after chown.
+# Apply the public mask only to Git checkout. Open its log under the caller's private mask.
+(
+    umask 022
+    "${gitclean[@]}" --git-dir="$w/meta.git" --work-tree="$w/src" checkout -q --detach FETCH_HEAD
+) >"$w/source-checkout.log" 2>&1
 chmod -R a-w,go+rX "$w/meta.git"
 sudo chown -hR "$user:$user" "$w/src"
 sudo chmod 755 "$w/src"
+# Probe as the unprivileged runner verifier after chown, not as the worker or root.
+while read -r _blob path; do
+    [[ -f "$w/src/$path" && -r "$w/src/$path" && ! -L "$w/src/$path" ]]
+done < "$w/source.pins"
 integrity before
 [[ ! -e "$w/src/app/build/test-results" && ! -L "$w/src/app/build/test-results" ]]
 
@@ -218,9 +227,15 @@ integrity pre-offline
 stage=runtime
 rc=0
 sudo timeout --kill-after=5s 1250s /usr/bin/unshare --net --pid --fork --kill-child=KILL -- /bin/sh -ec '
-    [ "$(ip -o link show | wc -l)" -eq 1 ]
-    [ -z "$(ip route show)" ] && [ -z "$(ip -6 route show)" ]
-    ip link set lo up
+    # A failed probe must not look like a successful query with empty output.
+    links=$(ip -o link show) || exit 2
+    [ "$(printf "%s\n" "$links" | wc -l)" -eq 1 ] || exit 2
+    case "$links" in *": lo: "*) ;; *) exit 2 ;; esac
+    ipv4=$(ip route show) || exit 2
+    [ -z "$ipv4" ] || exit 2
+    ipv6=$(ip -6 route show) || exit 2
+    [ -z "$ipv6" ] || exit 2
+    ip link set lo up || exit 2
     umask 022
     printf "%s\n" DV_HOME_GATE_OFFLINE_NET_OK
     exec "$@"

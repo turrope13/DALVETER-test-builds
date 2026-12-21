@@ -1,8 +1,11 @@
 # Exact Home card accessibility red/green: disabled detached controller
 
-The fixed controller has a literal false job guard and manual-dispatch metadata
-only. No ref was published and no workflow was launched. Activation, if ever
-authorized, requires separate review and a different commit.
+The fixed controller still has a literal false job guard. Its only configured
+trigger is the first creation of `p0-home-gate-5889909-e75d52d-20261221-push-held1`, with matching job
+and typed runner provenance, exact public repository and workflow identity,
+and first-attempt creation-only conditions. Do not publish, reuse or recreate
+this ref. No ref was published and no workflow was launched. Activation, if
+ever authorized, requires separate review and a different commit.
 
 | Leg | Exact application commit | Exact tree | Admissible receipt |
 | --- | --- | --- | --- |
@@ -24,8 +27,13 @@ Each leg checks commit/tree, exact test and product blobs, resources and tool
 inputs, and no APK/AAB three times around real Gradle prerequisites and the
 isolated test step. The Lint G broker permits only allowlisted HTTPS dependency
 warming; exact test dry-run cannot execute tests and its XML is quarantined.
-Runtime uses a fresh loopback-only net/PID namespace. There are no checkout
-tokens, packaging, uploads, shared caches or raw public test output.
+The public source checkout alone uses umask 022 so verifier paths remain
+readable after chown; controller files and download/checkout logs keep umask
+077. The runner explicitly checks the pinned source paths after chown.
+Runtime uses a fresh loopback-only net/PID namespace; interface, both route
+queries and loopback setup must each succeed and the route outputs must both
+be empty. Any probe failure stops before the network receipt/Gradle. There
+are no checkout tokens, packaging, uploads, shared caches or raw public test output.
 
 The baseline does not accept a generic failure. It requires Gradle 1, the sole
 failing task `:app:testDebugUnitTest`, a fresh exact JUnit report, and the
@@ -34,10 +42,14 @@ Unknown wrappers, compile/scaffold failure, no work, stale output, missing
 source fetch or failure in the synthetic control are BLOCKED. The candidate
 requires exit 0 and exactly two unskipped successes.
 
-Checks performed: YAML shell/static guard and four SHA-256 pins, Bash syntax,
-Python syntax, 26 synthetic parser/log outcomes and eight synthetic
-integrity/freshness outcomes. Filesystem I/O was mocked in the synthetic tests;
-the physical fixture self-test is built into the controller. A token-free Git
-fetch of the two detached app commits, the Gradle graph, namespace prereqs,
-Android/Robolectric test bodies, and physical-device/TalkBack acceptance for
-this controller were **not run**.
+Held successor checks: YAML/Bash/static guard and six SHA-256 pins;
+typed first-create provenance **43/43** (event file substituted in memory).
+The actual inner shell and launcher checkout snippets were tested: stubbed
+network fixture **15/15** and real local synthetic Git checkout modes and
+read gate **14/14**. The former fail-open network controls and old private
+checkout mask were rejected. Both pinned fixtures run before Gradle.
+The unchanged earlier receipt parser passed 26 parser/log and eight
+integrity/freshness synthetic cases (filesystem I/O mocked).
+A token-free Git fetch of the detached app commits, the Gradle graph, real
+namespace probes, Android/Robolectric bodies and physical-device/TalkBack
+acceptance were **not run**.
