@@ -1,0 +1,103 @@
+# Draft only: activation requires a different, separately reviewed commit.
+name: DALVETER exact integrated archive, Gear and Home checks
+on:
+  push:
+    # First creation only. Never delete/recreate or reuse this name.
+    branches: [p0-integrated19-050aa607-20261221-push-held1]
+permissions: {}
+concurrency:
+  group: dalveter-p0-integrated19-050aa607-20261221-push-held1
+  cancel-in-progress: false
+jobs:
+  verify_integrated19:
+    if: >-
+      false &&
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-integrated19-050aa607-20261221-push-held1' &&
+      github.event.ref == 'refs/heads/p0-integrated19-050aa607-20261221-push-held1' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1' &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_sha == github.sha &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-integrated19-050aa607-disabled.yml@refs/heads/p0-integrated19-050aa607-20261221-push-held1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Fetch and verify the fixed 19-case controller and run one isolated job
+        shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          CONTROLLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          approved_ref='refs/heads/p0-integrated19-050aa607-20261221-push-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-integrated19-050aa607-disabled.yml@refs/heads/p0-integrated19-050aa607-20261221-push-held1'
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          # Validate the original typed push payload, not shell-coerced booleans.
+          /usr/bin/python3 -I - "$GITHUB_EVENT_PATH" "$approved_ref" "$CONTROLLER_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("integrated19_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict)
+              and type(repository.get("id")) is int
+              and repository["id"] == 1503109573
+              and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False
+              and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40
+              and event.get("after") == sys.argv[3]
+              and event.get("created") is True
+              and event.get("deleted") is False
+              and event.get("forced") is False
+          ):
+              raise SystemExit("integrated19_provenance=REJECTED")
+          PROVENANCE
+          w=$(mktemp -d /tmp/dalveter-integrated19.XXXXXXXX)
+          chmod 755 "$w"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" \
+            -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/controller-fetch.log" 2>&1
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          for script in run_integrated19.sh verify_integrated19.py integrated19.init.gradle integrated19-manifest.json lint_warm_bridge.py test_integrated19_offline_gate.sh test_integrated19_checkout_permissions.sh; do
+            git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
+          done
+          cd "$w"
+          sha256sum --check --status <<'PINNED'
+          3889a596f66bfc9af35ad17ea785f110dac4aaf2389e44406d375a5d1fe2c95c  run_integrated19.sh
+          5b00e78882569e7bcb0cf644682e51e18b47d97f63d93ce53738d4372da3b6e8  verify_integrated19.py
+          1cbbcb5e58cd6b5b4a952cbfb1f9e5613dd8ca5f69df762a01212ba0b63d32bb  integrated19.init.gradle
+          7e77a1527c7cd0a25859a20bc93d9e027d8c09f2189c10e0b73a9ee535d49de1  integrated19-manifest.json
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          1af6b7089438daf4909997f53414a1d774a756ee04c9ccfda12b30ecaf11c258  test_integrated19_offline_gate.sh
+          029dc0d309d3af1be6cf7b64cda31d5d96710ae3f6f9af656549a2e994169373  test_integrated19_checkout_permissions.sh
+          PINNED
+          chmod 644 integrated19.init.gradle lint_warm_bridge.py
+          # Run the pinned fixtures against the exact launcher before any Gradle.
+          env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C /bin/bash "$w/test_integrated19_offline_gate.sh" "$w/run_integrated19.sh"
+          env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C /bin/bash "$w/test_integrated19_checkout_permissions.sh" "$w/run_integrated19.sh"
+          # Never forward workflow tokens, credential helpers, signing or remote cache variables.
+          env -i PATH=/usr/bin:/usr/sbin:/bin "JAVA_HOME_17_X64=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" /bin/bash "$w/run_integrated19.sh"
