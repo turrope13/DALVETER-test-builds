@@ -17,6 +17,8 @@ Controller contract (real run, not discovery):
   3. From src run pinned Gradle 8.9 with exactly ARGV below (no dry run, no
      filters) as an isolated unprivileged user in a loopback-only namespace;
      disable fail-fast/ignore-failures, use maxParallelForks=1 and forkEvery=32.
+     Disable XML outputPerTestCase/mergeReruns and independently pin the actual
+     init script, argv and gates in the controller.
      Set the exact toolchain and DV_ROBOLECTRIC_DIR to the verified offline inputs.
      Capture the actual command argv, exit and observed Gradle Test task result.
   4. After the process ends and post-runtime integrity succeeds, create
@@ -71,6 +73,7 @@ RESULT = "runtime.result.json"
 FQ = r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)+"
 MAX_XML = 2 * 1024 * 1024
 MAX_TOTAL_XML = 64 * 1024 * 1024
+MAX_FAILURE_CHILDREN = 16
 STATUS = ("PASS", "FAIL", "ERROR", "SKIP")
 
 
@@ -261,7 +264,7 @@ def inspect(suite, data, expected):
             else:
                 need(len(node) == 0, "UNKNOWN_SUITE_METADATA")
             continue
-        need(node.tag == "testcase" and blank(node.text) and len(node) <= 1, "UNKNOWN_CASE_STRUCTURE")
+        need(node.tag == "testcase" and blank(node.text), "UNKNOWN_CASE_STRUCTURE")
         need(set(node.attrib) <= {"classname", "name", "time"} and node.get("classname") == suite,
              "CASE_IDENTITY")
         name = node.get("name")
@@ -269,11 +272,17 @@ def inspect(suite, data, expected):
         need(name not in seen, "DUPLICATE_CASE")
         status = "PASS"
         if len(node):
-            child = node[0]
-            need(child.tag in ("skipped", "failure", "error") and len(child) == 0 and blank(child.tail),
-                 "UNKNOWN_CASE_STRUCTURE")
-            need(set(child.attrib) <= {"message", "type"}, "UNKNOWN_CASE_STRUCTURE")
-            status = {"skipped": "SKIP", "failure": "FAIL", "error": "ERROR"}[child.tag]
+            tag = node[0].tag
+            need(tag in ("skipped", "failure", "error"), "UNKNOWN_CASE_STRUCTURE")
+            # Gradle 8.9 emits one failure element per throwable, but increments
+            # testsuite.failures once per failed testcase. Never read or emit
+            # throwable messages/types/text. No other repeated/mixed outcome.
+            limit = MAX_FAILURE_CHILDREN if tag == "failure" else 1
+            need(len(node) <= limit and all(
+                child.tag == tag and len(child) == 0 and blank(child.tail)
+                and set(child.attrib) <= {"message", "type"} for child in node
+            ), "UNKNOWN_CASE_STRUCTURE")
+            status = {"skipped": "SKIP", "failure": "FAIL", "error": "ERROR"}[tag]
         seen[name] = status
     need(set(seen) == expected and seen, "MISSING_CASE")
     counts = Counter(seen.values())
@@ -411,6 +420,34 @@ def selftest():
     ids = accepted(scan(one("FAIL", "ERROR", "SKIP"), expected), 1, "FAIL",
                    {"PASS": 0, "FAIL": 1, "ERROR": 1, "SKIP": 1})
     check(ids == {"FAIL": [a + "#first"], "ERROR": [a + "#first[26]"], "SKIP": [b + "#second"]})
+    # Gradle 8.9 JUnitXmlResultWriter writes all TestFailures within one testcase;
+    # TestClassResult counts the failed testcase once, not its throwables.
+    fail = payload["FAIL"].encode()
+    teardown = b'<failure message="NEVER_PRINT teardown" type="t2">NEVER_PRINT</failure>'
+    single_report = one("FAIL")[0][1]
+    two_report = single_report.replace(fail, fail + teardown, 1)
+
+    def reports_with_alpha(report):
+        return [(a, report), one("FAIL")[1]]
+
+    ids = accepted(scan(reports_with_alpha(two_report), expected), 1, "FAIL",
+                   {"PASS": 2, "FAIL": 1, "ERROR": 0, "SKIP": 0})
+    check(ids["FAIL"] == [a + "#first"])
+    check(summarize(scan(reports_with_alpha(two_report), expected), 1)[3] ==
+          summarize(scan(one("FAIL"), expected), 1)[3])
+    rejects(lambda: scan(reports_with_alpha(two_report.replace(b'failures="1"', b'failures="2"')), expected),
+            "SUITE_TOTALS_MISMATCH")
+    for extra in (b"<error/>", b"<skipped/>", b"<rerunFailure/>", b"<unknown/>"):
+        rejects(lambda: scan(reports_with_alpha(single_report.replace(fail, fail + extra)), expected),
+                "UNKNOWN_CASE_STRUCTURE")
+    rejects(lambda: scan(reports_with_alpha(single_report.replace(fail, fail * 17)), expected),
+            "UNKNOWN_CASE_STRUCTURE")
+    rejects(lambda: scan(reports_with_alpha(two_report.replace(teardown, b"<failure><nested/></failure>")), expected),
+            "UNKNOWN_CASE_STRUCTURE")
+    for status in ("SKIP", "ERROR"):
+        token = payload[status].encode()
+        duplicate = one(status)[0][1].replace(token, token * 2)
+        rejects(lambda: scan(reports_with_alpha(duplicate), expected), "UNKNOWN_CASE_STRUCTURE")
     rejects(lambda: summarize(scan(one("SKIP", "SKIP", "SKIP"), expected), 0), "NO_BODY_OUTCOME")
     rejects(lambda: summarize(scan(one("FAIL"), expected), 0), "GRADLE_OUTCOME_MISMATCH")
     rejects(lambda: summarize(scan(one(), expected), 1), "GRADLE_OUTCOME_MISMATCH")
