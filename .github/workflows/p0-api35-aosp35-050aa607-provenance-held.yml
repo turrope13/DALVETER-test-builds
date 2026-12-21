@@ -2,21 +2,22 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-runtimeparse-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-wifiorder-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-runtimeparse-held1
+  group: p0-api35-aosp35-050aa607-20261221-wifiorder-held1
   cancel-in-progress: false
 jobs:
   provenance:
     if: >-
+      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-wifiorder-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -25,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifiorder-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -39,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-wifiorder-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-wifiorder-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -1016,8 +1017,28 @@ jobs:
           check_boot_identity || block AVD_BOOT_OR_IDENTITY
           # BEGIN GUEST OFFLINE EVIDENCE
           configure_offline() {
-            d shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || block OFFLINE_CMD_AIRPLANE_EXIT
+            local value
+            # This experiment changes the ordering only. Never turn airplane mode off.
+            value=$(observe_adb 18 airplane shell settings get global airplane_mode_on) || block OFFLINE_PREP_AIRPLANE_READ
+            case "$value" in
+              0) ;;
+              1) block OFFLINE_PREP_AIRPLANE_ALREADY_ON ;;
+              *) block OFFLINE_PREP_AIRPLANE_UNKNOWN ;;
+            esac
+
             d shell svc wifi disable >/dev/null 2>&1 || block OFFLINE_CMD_WIFI_EXIT
+            # svc reports shell completion, not whether WifiService applied the toggle.
+            # Require a fresh persisted zero before permitting APM; this is NOT radio evidence.
+            value=$(observe_adb 18 wifi shell settings get global wifi_on) || block OFFLINE_PREP_WIFI_READ
+            case "$value" in
+              0) ;;
+              1) block OFFLINE_PREP_WIFI_STILL_ENABLED ;;
+              2) block OFFLINE_PREP_WIFI_APM_OVERRIDE ;;
+              3) block OFFLINE_PREP_WIFI_APM_DISABLED ;;
+              *) block OFFLINE_PREP_WIFI_UNKNOWN ;;
+            esac
+
+            d shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || block OFFLINE_CMD_AIRPLANE_EXIT
             d shell svc data disable >/dev/null 2>&1 || block OFFLINE_CMD_DATA_EXIT
           }
           poll_d() {
@@ -1164,6 +1185,9 @@ jobs:
           PRE_BOOT = {b"AVD_ISOLATION", b"AVD_IMAGE_PATH_UNVERIFIED", b"AVD_BOOT_OR_IDENTITY"}
           POST_BOOT = {
               b"OFFLINE_CMD_AIRPLANE_EXIT", b"OFFLINE_CMD_WIFI_EXIT", b"OFFLINE_CMD_DATA_EXIT",
+              b"OFFLINE_PREP_AIRPLANE_READ", b"OFFLINE_PREP_AIRPLANE_ALREADY_ON", b"OFFLINE_PREP_AIRPLANE_UNKNOWN",
+              b"OFFLINE_PREP_WIFI_READ", b"OFFLINE_PREP_WIFI_STILL_ENABLED", b"OFFLINE_PREP_WIFI_APM_OVERRIDE",
+              b"OFFLINE_PREP_WIFI_APM_DISABLED", b"OFFLINE_PREP_WIFI_UNKNOWN",
               b"OFFLINE_POLL_AIRPLANE_READ", b"OFFLINE_POLL_AIRPLANE_NOT_ENABLED", b"OFFLINE_POLL_AIRPLANE_UNKNOWN",
               b"OFFLINE_POLL_WIFI_READ", b"OFFLINE_POLL_WIFI_NOT_ZERO", b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE",
               b"OFFLINE_POLL_WIFI_UNKNOWN", b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
@@ -1280,6 +1304,9 @@ jobs:
             case "$candidate" in
               SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_OFFLINE_REGISTRY|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_IMAGE_PATH_UNVERIFIED|AVD_BOOT_OR_IDENTITY|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
               OFFLINE_CMD_AIRPLANE_EXIT|OFFLINE_CMD_WIFI_EXIT|OFFLINE_CMD_DATA_EXIT|\
+              OFFLINE_PREP_AIRPLANE_READ|OFFLINE_PREP_AIRPLANE_ALREADY_ON|OFFLINE_PREP_AIRPLANE_UNKNOWN|\
+              OFFLINE_PREP_WIFI_READ|OFFLINE_PREP_WIFI_STILL_ENABLED|OFFLINE_PREP_WIFI_APM_OVERRIDE|\
+              OFFLINE_PREP_WIFI_APM_DISABLED|OFFLINE_PREP_WIFI_UNKNOWN|\
               OFFLINE_POLL_AIRPLANE_READ|OFFLINE_POLL_AIRPLANE_NOT_ENABLED|OFFLINE_POLL_AIRPLANE_UNKNOWN|\
               OFFLINE_POLL_WIFI_READ|OFFLINE_POLL_WIFI_NOT_ZERO|OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE|OFFLINE_POLL_WIFI_UNKNOWN|\
               OFFLINE_POLL_WIFI_RUNTIME_READ|OFFLINE_POLL_WIFI_RUNTIME_ENABLED|OFFLINE_POLL_WIFI_RUNTIME_TRANSITION|OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN|\

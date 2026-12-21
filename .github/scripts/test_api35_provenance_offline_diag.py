@@ -34,8 +34,21 @@ def run_guest(stub, command, *args):
 
 
 class OfflineEvidenceTests(unittest.TestCase):
-    def test_setup_command_order_and_each_nonzero_exit(self):
+    def check_offline_setup(self, initial_airplane, wifi_after_disable, fail, calls, code):
         stub = r'''
+observe_adb() {
+  local name value
+  case "$*" in
+    "18 airplane shell settings get global airplane_mode_on")
+      name=READ_INITIAL_AIRPLANE; value=$fixture_airplane ;;
+    "18 wifi shell settings get global wifi_on")
+      name=READ_WIFI_AFTER_DISABLE; value=$fixture_wifi ;;
+    *) return 96 ;;
+  esac
+  printf '%s\n' "$name" >&3
+  printf '%s\n' "$value"
+  [[ "$name" != "$fail" ]]
+}
 d() {
   local name
   case "$*" in
@@ -50,16 +63,64 @@ d() {
   [[ "$name" != "$fail" ]]
 }
 '''
-        for fail, calls, code in (
-            ("AIRPLANE", "AIRPLANE\n", "OFFLINE_CMD_AIRPLANE_EXIT\n"),
-            ("WIFI", "AIRPLANE\nWIFI\n", "OFFLINE_CMD_WIFI_EXIT\n"),
-            ("DATA", "AIRPLANE\nWIFI\nDATA\n", "OFFLINE_CMD_DATA_EXIT\n"),
-            ("NONE", "AIRPLANE\nWIFI\nDATA\n", ""),
+        result = run_guest(
+            stub, 'fixture_airplane=$1; fixture_wifi=$2; fail=$3; exec 3>&2; configure_offline',
+            initial_airplane, wifi_after_disable, fail,
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2 if code else 0, code + "\n" if code else "", "\n".join(calls) + "\n"))
+
+    def test_setup_command_order_and_each_nonzero_exit(self):
+        calls = ("READ_INITIAL_AIRPLANE", "WIFI", "READ_WIFI_AFTER_DISABLE", "AIRPLANE", "DATA")
+        for fail, prefix, code in (
+            ("WIFI", calls[:2], "OFFLINE_CMD_WIFI_EXIT"),
+            ("AIRPLANE", calls[:4], "OFFLINE_CMD_AIRPLANE_EXIT"),
+            ("DATA", calls, "OFFLINE_CMD_DATA_EXIT"),
+            ("NONE", calls, ""),
         ):
             with self.subTest(fail=fail):
-                result = run_guest(stub, 'fail=$1; exec 3>&2; configure_offline', fail)
-                self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (2 if code else 0, code, calls))
+                self.check_offline_setup("0", "0", fail, prefix, code)
+
+    def test_setup_never_writes_if_airplane_initially_on_unknown_or_read_fails(self):
+        only_read = ("READ_INITIAL_AIRPLANE",)
+        for initial, fail, code in (
+            ("1", "NONE", "OFFLINE_PREP_AIRPLANE_ALREADY_ON"),
+            ("UNKNOWN", "NONE", "OFFLINE_PREP_AIRPLANE_UNKNOWN"),
+            ("PRIVATE_UNEXPECTED_VALUE", "NONE", "OFFLINE_PREP_AIRPLANE_UNKNOWN"),
+            ("0", "READ_INITIAL_AIRPLANE", "OFFLINE_PREP_AIRPLANE_READ"),
+        ):
+            with self.subTest(code=code):
+                self.check_offline_setup(initial, "0", fail, only_read, code)
+
+    def test_setup_never_enables_airplane_before_fresh_exact_wifi_zero(self):
+        calls = ("READ_INITIAL_AIRPLANE", "WIFI", "READ_WIFI_AFTER_DISABLE")
+        for after_disable, fail, code in (
+            ("1", "NONE", "OFFLINE_PREP_WIFI_STILL_ENABLED"),
+            ("2", "NONE", "OFFLINE_PREP_WIFI_APM_OVERRIDE"),
+            ("3", "NONE", "OFFLINE_PREP_WIFI_APM_DISABLED"),
+            ("UNKNOWN", "NONE", "OFFLINE_PREP_WIFI_UNKNOWN"),
+            ("PRIVATE_UNEXPECTED_VALUE", "NONE", "OFFLINE_PREP_WIFI_UNKNOWN"),
+            ("0", "READ_WIFI_AFTER_DISABLE", "OFFLINE_PREP_WIFI_READ"),
+        ):
+            with self.subTest(code=code):
+                self.check_offline_setup("0", after_disable, fail, calls, code)
+
+    def test_setup_failure_receipts_require_boot_and_cannot_be_samples_or_pass(self):
+        marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
+        unknown = (False, "EVIDENCE_UNAVAILABLE", None, None)
+        for code in (
+            "OFFLINE_PREP_AIRPLANE_READ", "OFFLINE_PREP_AIRPLANE_ALREADY_ON", "OFFLINE_PREP_AIRPLANE_UNKNOWN",
+            "OFFLINE_PREP_WIFI_READ", "OFFLINE_PREP_WIFI_STILL_ENABLED", "OFFLINE_PREP_WIFI_APM_OVERRIDE",
+            "OFFLINE_PREP_WIFI_APM_DISABLED", "OFFLINE_PREP_WIFI_UNKNOWN",
+        ):
+            with self.subTest(code=code):
+                row = code.encode() + b"\n"
+                self.assertEqual(classify(2, marker + row), (True, code, None, None))
+                self.assertEqual(classify(0, marker + row), unknown)
+                self.assertEqual(classify(2, row), unknown)
+                forged = b"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:DISABLED:NONE\n"
+                self.assertEqual(classify(2, marker + forged + row), unknown)
+        self.assertEqual(classify(2, marker + b"OFFLINE_PREP_PRIVATE_UNRECOGNIZED\n"), unknown)
 
     def test_nonzero_adb_exit_does_not_admit_expected_boot_stdout(self):
         for kind, good in (("boot", b"1\n"), ("api", b"35\n"), ("abi", b"x86_64\n"),
