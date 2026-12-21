@@ -2,7 +2,7 @@ name: P0 isolated weather cache consent RED and GREEN on Robolectric API 34
 on:
   push:
     # One freshly created branch per reviewed controller. Never delete/recreate or reuse this name.
-    branches: [p0-weather-cache-consent-1e7e9e67-20261221-held1]
+    branches: [p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1]
 permissions: {}
 jobs:
   weather_consent:
@@ -15,8 +15,8 @@ jobs:
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
-      github.event.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
+      github.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1' &&
+      github.event.ref == 'refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1' &&
       github.event.created == true &&
       toJSON(github.event.created) == 'true' &&
       github.event.deleted == false &&
@@ -28,7 +28,7 @@ jobs:
       github.workflow_sha == github.sha &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1' &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1' &&
       github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 88
@@ -39,8 +39,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          expected_ref='refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1'
-          expected_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-held1'
+          expected_ref='refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1'
+          expected_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-weather-cache-consent-1e7e9e67-held.yml@refs/heads/p0-weather-cache-consent-1e7e9e67-20261221-warmdiag-held1'
           [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$GITHUB_REF" == "$expected_ref" && "$GITHUB_WORKFLOW_REF" == "$expected_workflow" && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
@@ -72,17 +72,19 @@ jobs:
           git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
           git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/run_weather_cache_consent_arm.sh" > "$w/run_weather_cache_consent_arm.sh"
           git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/verify_weather_cache_consent.py" > "$w/verify_weather_cache_consent.py"
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/diagnose_weather_cache_warm.py" > "$w/diagnose_weather_cache_warm.py"
           chmod 644 "$w/lint_warm_bridge.py"
           chmod 755 "$w/run_weather_cache_consent_arm.sh"
           cat > "$w/pin-weather-consent" <<'DALVETER_PINS'
           #!/bin/bash
           set -euo pipefail
           cd "$(dirname "$0")"
-          for file in lint_warm_bridge.py run_weather_cache_consent_arm.sh verify_weather_cache_consent.py; do
+          for file in lint_warm_bridge.py run_weather_cache_consent_arm.sh verify_weather_cache_consent.py diagnose_weather_cache_warm.py; do
             [[ -f "$file" && ! -L "$file" ]]
           done
           printf '%s  %s\n' 'b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770' lint_warm_bridge.py | sha256sum --check --status
-          printf '%s  %s\n' '791b4156b2d52bdd05bb4cd5e293110f52abb013c04d8e3cfcf37cf17ffa9ac7' run_weather_cache_consent_arm.sh | sha256sum --check --status
+          printf '%s  %s\n' '778b9d93a6b4826c7462040b0063834decbb7dd5afb93ed461ad163656980cc2' run_weather_cache_consent_arm.sh | sha256sum --check --status
+          printf '%s  %s\n' 'abae23ec182ea8fb4e919efe80505ad17621e41f7ebf3cb25ba010221e814e4c' diagnose_weather_cache_warm.py | sha256sum --check --status
           printf '%s  %s\n' '91f99906b4646d5dd03bf01b24971caf47d1fa862c9720da5a7a041817a85eeb' verify_weather_cache_consent.py | sha256sum --check --status
           DALVETER_PINS
           chmod 755 "$w/pin-weather-consent"

@@ -55,6 +55,7 @@ stop_worker() {
   done
   return 2
 }
+blocked_stage=ARM_SETUP
 on_exit() {
   rc=$?
   trap - EXIT
@@ -65,7 +66,7 @@ on_exit() {
     fi
   fi
   if [[ "$rc" != 0 && ! -f "$root/receipt-produced" ]]; then
-    echo "weather_consent_arm=$phase status=BLOCKED_PRECONDITION_OR_RUNTIME"
+    echo "weather_consent_arm=$phase status=BLOCKED_PRECONDITION_OR_RUNTIME phase=$blocked_stage"
     rc=2
   fi
   exit "$rc"
@@ -129,10 +130,13 @@ verify_inputs() {
   printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$shared/gradle.zip" | sha256sum --check --status
   (cd "$shared/sdks" && sha512sum --check --status "$shared/robo-files.lock")
 }
+blocked_stage=INTEGRITY_BEFORE
 integrity before
 touch "$root/integrity-before-ok"
+blocked_stage=INPUT_VERIFICATION
 verify_inputs
 touch "$root/sdk-ok"
+blocked_stage=EXACT_SCOPE
 parser="$shared/verify_weather_cache_consent.py"
 python3 -I "$parser" scope "$phase" - > "$root/scope.txt"
 mapfile -t picks < "$root/scope.txt"
@@ -193,12 +197,25 @@ rungradle() {
 }
 j="$root/src/app/build/test-results/testDebugUnitTest"
 [[ ! -e "$j" && ! -L "$j" ]]
+blocked_stage=GRAPH_COMMAND
 (umask 077; rungradle graph > "$root/graph.log" 2>&1)
+blocked_stage=GRAPH_PROOF
 python3 -I "$parser" proof graph "$root/graph.log"
 touch "$root/graph-ok"
 echo "weather_consent_arm=$phase graph=READY tests_executed=0"
-(umask 077; rungradle warm > "$root/warm.log" 2>&1)
+blocked_stage=WARM_COMMAND
+echo "weather_consent_arm=$phase warm=ATTEMPT tests_executed=0"
+warm_rc=0
+(umask 077; rungradle warm > "$root/warm.log" 2>&1) || warm_rc=$?
+# Record finite evidence only. This observer never writes a marker or approves the warm gate.
+python3 -I "$shared/diagnose_weather_cache_warm.py" "$phase" "$warm_rc" "$root/warm.log"
+if [[ "$warm_rc" != 0 ]]; then
+  exit "$warm_rc"
+fi
+blocked_stage=WARM_SEAL_PROOF
 python3 -I "$parser" proof warm "$root/warm.log"
+echo "weather_consent_arm=$phase warm_seal=VERIFIED tests_executed=0"
+blocked_stage=WARM_XML_QUARANTINE
 for component in src src/app src/app/build src/app/build/test-results; do
   [[ ! -L "$root/$component" ]]
 done
@@ -208,6 +225,8 @@ if [[ -e "$j" ]]; then
   sudo -n mv -T -- "$j" "$root/quarantined-warm-xml"
 fi
 [[ ! -e "$j" && ! -L "$j" ]]
+echo "weather_consent_arm=$phase warm_xml=QUARANTINED_OR_ABSENT"
+blocked_stage=WARM_COMPILE_PREREQUISITES
 python3 -I - "$root/src/app/build" "${classes[@]}" <<'COMPILED'
 import pathlib, sys
 build = pathlib.Path(sys.argv[1])
@@ -215,18 +234,22 @@ def good(path):
     return path.is_file() and not path.is_symlink() and path.stat().st_size > 0
 if not any(good(path) for path in (build / "intermediates").rglob("R.jar")):
     raise SystemExit("weather_consent_warm=BLOCKED_MISSING_R_JAR")
+print("weather_consent_warm_r_jar=FOUND")
 for cls in sys.argv[2:]:
     entry = cls.replace(".", "/") + ".class"
     if not any(good(path) and path.relative_to(build).as_posix().endswith("/" + entry)
                for path in build.rglob(cls.split(".")[-1] + ".class")):
         raise SystemExit("weather_consent_warm=BLOCKED_MISSING_TEST_CLASS")
+print("weather_consent_warm_selected_classes=" + str(len(sys.argv) - 2))
 COMPILED
 touch "$root/warm-ok"
 echo "weather_consent_arm=$phase warm=READY actual_prerequisites=READY test_bodies=NOT_RUN"
+blocked_stage=PRE_OFFLINE_INTEGRITY
 integrity pre-offline
 verify_inputs
 touch "$root/integrity-pre-offline-ok"
 [[ ! -e "$j" && ! -L "$j" ]]
+blocked_stage=OFFLINE_RUNTIME
 umask 077
 set -o noclobber
 : > "$root/started"
@@ -234,12 +257,15 @@ rc=0
 # Explicitly capture command status; this status never decides the receipt alone.
 rungradle offline > "$root/test.log" 2>&1 || rc=$?
 printf '%s\n' "$rc" > "$root/exit"
+blocked_stage=WORKER_CLEANUP
 stop_worker
 touch "$root/worker-cleaned"
+blocked_stage=POST_OFFLINE_INTEGRITY
 integrity after
 verify_inputs
 touch "$root/integrity-after-ok"
 echo "weather_consent_arm=$phase gradle_exit=$rc exact_scope_cases=$expected_count"
+blocked_stage=OFFLINE_RECEIPT
 result=0
 python3 -I "$parser" receipt "$phase" "$root" || result=$?
 touch "$root/receipt-produced"
