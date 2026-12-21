@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-dumpreserved-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-dumpreserved-held1
+  group: p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreserved-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -794,7 +794,7 @@ jobs:
             local budget=$1 kind=$2
             shift 2
             python3 -I - "$adb_bin" "$ANDROID_SERIAL" "$budget" "$kind" "$TMPDIR" "$@" 2>/dev/null <<'PYADBEVIDENCE'
-          import os, re, resource, stat, subprocess, sys, tempfile
+          import os, re, resource, signal, stat, subprocess, sys, tempfile
           from contextlib import ExitStack
           
           LIMITS = dict(boot=128, api=128, abi=128, qemu=128, user=128, airplane=128, wifi=128,
@@ -802,7 +802,7 @@ jobs:
           
           DUMP_KINDS = {"wifi_runtime", "default"}
 
-          def capture(argv, seconds, limit, directory, *, service_dump=False):
+          def capture_result(argv, seconds, limit, directory, *, service_dump=False):
               # The child can only write a bounded regular private file, and no raw data reaches Bash.
               def cap_file():
                   resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
@@ -812,21 +812,33 @@ jobs:
                       err = (files.enter_context(tempfile.TemporaryFile(mode="w+b", dir=directory))
                              if service_dump else subprocess.DEVNULL)
                       if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                          return None
+                          return None, "LOCAL_CAPTURE_ERROR"
                       if service_dump and not stat.S_ISREG(os.fstat(err.fileno()).st_mode):
-                          return None
+                          return None, "LOCAL_CAPTURE_ERROR"
                       outcome = subprocess.run(
                           ["/usr/bin/timeout", "--signal=KILL", f"{seconds}s", *argv],
                           stdin=subprocess.DEVNULL, stdout=stream, stderr=err,
                           preexec_fn=cap_file, check=False,
                       )
-                      # dumpsys can report a service error on stderr even with a zero process exit.
-                      if outcome.returncode != 0 or (service_dump and os.fstat(err.fileno()).st_size != 0):
-                          return None
+                      rc = outcome.returncode
+                      if rc in (124, 128 + signal.SIGKILL, -signal.SIGKILL):
+                          return None, "COMMAND_TIMEOUT_OR_KILLED"
+                      stderr_size = os.fstat(err.fileno()).st_size if service_dump else 0
+                      if service_dump and (os.fstat(stream.fileno()).st_size >= limit or stderr_size >= limit
+                                           or rc in (128 + signal.SIGXFSZ, -signal.SIGXFSZ)):
+                          return None, "OUTPUT_LIMIT"
+                      if rc != 0:
+                          return None, "COMMAND_EXIT"
+                      # A zero exit can accompany a dumpsys service error or other stderr output.
+                      if stderr_size:
+                          return None, "STDERR_PRESENT"
                       stream.seek(0)
-                      return stream.read(limit)
+                      return stream.read(limit), None
               except (OSError, ValueError, subprocess.SubprocessError):
-                  return None
+                  return None, "LOCAL_CAPTURE_ERROR"
+          
+          def capture(argv, seconds, limit, directory, *, service_dump=False):
+              return capture_result(argv, seconds, limit, directory, service_dump=service_dump)[0]
           
           def classify(kind, data):
               unknown = "OFFLINE_POLL_DEFAULT_UNKNOWN" if kind == "default" else "UNKNOWN"
@@ -885,9 +897,12 @@ jobs:
               adb, serial, budget, kind, directory, *command = sys.argv[1:]
               if budget not in {str(n) for n in range(1, 19)} or kind not in LIMITS:
                   raise SystemExit(2)
-              raw = capture([adb, "-s", serial, *command], int(budget), LIMITS[kind], directory,
-                            service_dump=kind in DUMP_KINDS)
+              service_dump = kind in DUMP_KINDS
+              raw, cause = capture_result([adb, "-s", serial, *command], int(budget), LIMITS[kind],
+                                          directory, service_dump=service_dump)
               if raw is None:
+                  if service_dump:
+                      print(cause)  # Only an enum; retain the nonzero exit so this is never evidence.
                   raise SystemExit(2)
               print(classify(kind, raw))
           PYADBEVIDENCE
@@ -1002,6 +1017,16 @@ jobs:
             if (( budget > 18 )); then budget=18; fi
             observe_adb "$budget" "$@"
           }
+          service_read_failure() {
+            if [[ "$1" == 124 ]]; then
+              echo BUDGET_EXHAUSTED  # poll_d did not start the next ADB command.
+              return
+            fi
+            case "$2" in
+              COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR) printf '%s\n' "$2" ;;
+              *) echo READ_FAILED ;;
+            esac
+          }
           offline_probe() {
             local deadline=$1 value setting runtime route reason
             if ! value=$(poll_d "$deadline" airplane shell settings get global airplane_mode_on); then
@@ -1031,7 +1056,7 @@ jobs:
                 *) runtime=UNKNOWN ;;
               esac
             else
-              runtime=READ_FAILED
+              runtime=$(service_read_failure "$?" "$value")
             fi
             if value=$(poll_d "$deadline" default shell dumpsys connectivity); then
               case "$value" in
@@ -1041,7 +1066,7 @@ jobs:
                 *) route=UNKNOWN ;;
               esac
             else
-              route=READ_FAILED
+              route=$(service_read_failure "$?" "$value")
             fi
             # The independent runtime and default reads never let a nonzero persistent setting pass.
             case "$setting:$runtime:$route" in
@@ -1049,12 +1074,15 @@ jobs:
               APM_DISABLED:*) reason=OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE ;;
               UNKNOWN:*) reason=OFFLINE_POLL_WIFI_UNKNOWN ;;
               READ_FAILED:*) reason=OFFLINE_POLL_WIFI_READ ;;
-              DISABLED:READ_FAILED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_READ ;;
+              DISABLED:READ_FAILED:*|DISABLED:COMMAND_EXIT:*|DISABLED:COMMAND_TIMEOUT_OR_KILLED:*|DISABLED:STDERR_PRESENT:*|\
+              DISABLED:OUTPUT_LIMIT:*|DISABLED:LOCAL_CAPTURE_ERROR:*|DISABLED:BUDGET_EXHAUSTED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_READ ;;
               DISABLED:INCOMPLETE:*) reason=OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE ;;
               DISABLED:ENABLED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_ENABLED ;;
               DISABLED:ENABLING:*|DISABLED:DISABLING:*) reason=OFFLINE_POLL_WIFI_RUNTIME_TRANSITION ;;
               DISABLED:UNKNOWN:*) reason=OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN ;;
-              DISABLED:DISABLED:READ_FAILED) reason=OFFLINE_POLL_DEFAULT_READ ;;
+              DISABLED:DISABLED:READ_FAILED|DISABLED:DISABLED:COMMAND_EXIT|DISABLED:DISABLED:COMMAND_TIMEOUT_OR_KILLED|\
+              DISABLED:DISABLED:STDERR_PRESENT|DISABLED:DISABLED:OUTPUT_LIMIT|DISABLED:DISABLED:LOCAL_CAPTURE_ERROR|\
+              DISABLED:DISABLED:BUDGET_EXHAUSTED) reason=OFFLINE_POLL_DEFAULT_READ ;;
               DISABLED:DISABLED:INCOMPLETE) reason=OFFLINE_POLL_DEFAULT_INCOMPLETE ;;
               DISABLED:DISABLED:PRESENT) reason=OFFLINE_POLL_DEFAULT_PRESENT ;;
               DISABLED:DISABLED:UNKNOWN) reason=OFFLINE_POLL_DEFAULT_UNKNOWN ;;
@@ -1134,8 +1162,10 @@ jobs:
           LIMIT = 192
           SAMPLE_PHASES = {b"BEFORE_FINGERPRINT", b"AFTER_FINGERPRINT"}
           SETTINGS = {b"DISABLED", b"ENABLED", b"APM_OVERRIDE", b"APM_DISABLED", b"UNKNOWN", b"READ_FAILED"}
-          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"READ_FAILED", b"INCOMPLETE"}
-          DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"READ_FAILED", b"INCOMPLETE"}
+          READ_CAUSES = {b"READ_FAILED", b"COMMAND_EXIT", b"COMMAND_TIMEOUT_OR_KILLED", b"STDERR_PRESENT",
+                         b"OUTPUT_LIMIT", b"LOCAL_CAPTURE_ERROR", b"BUDGET_EXHAUSTED"}
+          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"INCOMPLETE"} | READ_CAUSES
+          DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"INCOMPLETE"} | READ_CAUSES
           
           def wifi_sample_reason(setting, runtime, route):
               if setting in (b"ENABLED", b"APM_OVERRIDE"):
@@ -1144,14 +1174,18 @@ jobs:
                   return b"OFFLINE_POLL_WIFI_DISABLED_BY_AIRPLANE"
               if setting in (b"UNKNOWN", b"READ_FAILED"):
                   return {b"UNKNOWN": b"OFFLINE_POLL_WIFI_UNKNOWN", b"READ_FAILED": b"OFFLINE_POLL_WIFI_READ"}[setting]
+              if runtime in READ_CAUSES:
+                  return b"OFFLINE_POLL_WIFI_RUNTIME_READ"
               if runtime != b"DISABLED":
                   return {
-                      b"READ_FAILED": b"OFFLINE_POLL_WIFI_RUNTIME_READ", b"ENABLED": b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
+                      b"ENABLED": b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
                       b"ENABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION", b"DISABLING": b"OFFLINE_POLL_WIFI_RUNTIME_TRANSITION",
                       b"UNKNOWN": b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN",
                       b"INCOMPLETE": b"OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE",
                   }[runtime]
-              return {b"READ_FAILED": b"OFFLINE_POLL_DEFAULT_READ", b"PRESENT": b"OFFLINE_POLL_DEFAULT_PRESENT",
+              if route in READ_CAUSES:
+                  return b"OFFLINE_POLL_DEFAULT_READ"
+              return {b"PRESENT": b"OFFLINE_POLL_DEFAULT_PRESENT",
                       b"UNKNOWN": b"OFFLINE_POLL_DEFAULT_UNKNOWN", b"INCOMPLETE": b"OFFLINE_POLL_DEFAULT_INCOMPLETE",
                       b"NONE": None}[route]
 
@@ -1252,8 +1286,8 @@ jobs:
             if read -r sample_phase sample_setting sample_runtime sample_default sample_extra <"$w/guest-wifi-sample" &&
                [[ "$sample_phase" =~ ^(BEFORE_FINGERPRINT|AFTER_FINGERPRINT)$ &&
                   "$sample_setting" =~ ^(DISABLED|ENABLED|APM_OVERRIDE|APM_DISABLED|UNKNOWN|READ_FAILED)$ &&
-                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED|INCOMPLETE)$ &&
-                  "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED|INCOMPLETE)$ && -z "$sample_extra" ]]; then
+                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED|INCOMPLETE|COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR|BUDGET_EXHAUSTED)$ &&
+                  "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED|INCOMPLETE|COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR|BUDGET_EXHAUSTED)$ && -z "$sample_extra" ]]; then
               wifi_sample=1
             fi
           fi

@@ -396,6 +396,76 @@ sleep() { SECONDS=$deadline; }
                     b"WIFI_SAMPLE_V1:NOT_A_PHASE:ENABLED:DISABLED:NONE\n"):
             self.assertEqual(classify(2, marker + row + code), unknown)
 
+    def test_service_capture_reports_only_fixed_failure_categories(self):
+        capture = adb_bytes.get("capture_result")
+        self.assertIsNotNone(capture, "service read failures need a bounded typed result")
+        prefix = "import sys; sys.stdout.buffer.write(b'PRIVATE_STDOUT\\n'); "
+        for command, expected in (
+            (prefix + "sys.exit(7)", "COMMAND_EXIT"),
+            (prefix + "sys.stderr.write('PRIVATE_DIAGNOSTIC\\n')", "STDERR_PRESENT"),
+            ("import os; os.write(2, b'x' * 8192)", "OUTPUT_LIMIT"),
+            ("import time; time.sleep(3)", "COMMAND_TIMEOUT_OR_KILLED"),
+        ):
+            with self.subTest(expected=expected), patch.object(
+                    adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+                result = capture([sys.executable, "-B", "-c", command], 1, 128, "/unused",
+                                 service_dump=True)
+                self.assertEqual(result, (None, expected))
+        with patch.object(adb_bytes["tempfile"], "TemporaryFile", side_effect=OSError("PRIVATE")):
+            self.assertEqual(capture([], 1, 128, "/unused", service_dump=True),
+                             (None, "LOCAL_CAPTURE_ERROR"))
+        with patch.object(adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+            self.assertEqual(capture([sys.executable, "-B", "-c", prefix + "sys.exit(0)"],
+                                     1, 128, "/unused", service_dump=True),
+                             (b"PRIVATE_STDOUT\n", None))
+
+    def test_finite_read_causes_are_preserved_on_failed_probe_not_success(self):
+        for cause in ("COMMAND_EXIT", "COMMAND_TIMEOUT_OR_KILLED", "STDERR_PRESENT",
+                      "OUTPUT_LIMIT", "LOCAL_CAPTURE_ERROR"):
+            with self.subTest(cause=cause):
+                self.check_probe("1", "0", cause, "OFFLINE_WITNESSED",
+                                 "OFFLINE_POLL_WIFI_RUNTIME_READ DISABLED " + cause + " NONE",
+                                 fail="runtime")
+                self.check_probe("1", "0", "DISABLED", cause,
+                                 "OFFLINE_POLL_DEFAULT_READ DISABLED DISABLED " + cause,
+                                 fail="default")
+        self.check_probe("1", "0", "PRIVATE_TOKEN", "OFFLINE_WITNESSED",
+                         "OFFLINE_POLL_WIFI_RUNTIME_READ DISABLED READ_FAILED NONE", fail="runtime")
+        self.check_probe("1", "0", "DISABLED", "PRIVATE_TOKEN",
+                         "OFFLINE_POLL_DEFAULT_READ DISABLED DISABLED READ_FAILED", fail="default")
+
+    def test_no_remaining_budget_is_distinct_from_a_dump_that_was_attempted(self):
+        stub = r'''
+poll_d() {
+  case "$2" in
+    airplane) echo 1 ;;
+    wifi) echo 0 ;;
+    wifi_runtime) echo DISABLED ;;
+    default) return 124 ;;
+    *) return 95 ;;
+  esac
+}
+'''
+        result = run_guest(stub, 'offline_probe "$((SECONDS + 45))"')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "OFFLINE_POLL_DEFAULT_READ DISABLED DISABLED BUDGET_EXHAUSTED\n", ""))
+
+    def test_typed_failed_reads_are_public_enums_only_and_never_admit_success(self):
+        marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
+        unknown = (False, "EVIDENCE_UNAVAILABLE", None, None)
+        for cause in ("COMMAND_EXIT", "COMMAND_TIMEOUT_OR_KILLED", "STDERR_PRESENT",
+                      "OUTPUT_LIMIT", "LOCAL_CAPTURE_ERROR", "BUDGET_EXHAUSTED"):
+            for name, state in (
+                ("OFFLINE_POLL_WIFI_RUNTIME_READ", f"DISABLED:{cause}:NONE"),
+                ("OFFLINE_POLL_DEFAULT_READ", f"DISABLED:DISABLED:{cause}"),
+            ):
+                with self.subTest(cause=cause, name=name):
+                    row = f"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:{state}\n".encode()
+                    proof = marker + row
+                    self.assertEqual(classify(2, proof + name.encode() + b"\n"),
+                                     (True, name, None, "BEFORE_FINGERPRINT " + state.replace(":", " ")))
+                    self.assertEqual(classify(0, proof + b"a" * 64 + b"\n"), unknown)
+
     def test_receipt_requires_strict_shape_and_exit_status_for_boot_and_fingerprint(self):
         marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
         digest = b"a" * 64
