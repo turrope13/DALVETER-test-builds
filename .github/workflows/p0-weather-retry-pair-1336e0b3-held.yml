@@ -1,0 +1,529 @@
+name: P0 isolated weather GPS foreground retry pair on Robolectric API 34
+on:
+  push:
+    # One freshly created branch per reviewed controller. Never delete/recreate or reuse this name.
+    branches: [p0-weather-retry-pair-1336e0b3-20261221-held1]
+permissions: {}
+jobs:
+  weather_pair:
+    # HOLD. This scheduler diagnostic is separate from the original foreground regression.
+    # Independent review and a distinct future first-create activation are required.
+    if: >-
+      false &&
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-weather-retry-pair-1336e0b3-20261221-held1' &&
+      github.event.ref == 'refs/heads/p0-weather-retry-pair-1336e0b3-20261221-held1' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.workflow_sha == github.sha &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-weather-retry-pair-1336e0b3-held.yml@refs/heads/p0-weather-retry-pair-1336e0b3-20261221-held1' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Verify the fixed public tree, no preexisting APK/AAB, and preinstalled Android and Java
+        id: prepare
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_ref='refs/heads/p0-weather-retry-pair-1336e0b3-20261221-held1'
+          expected_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-weather-retry-pair-1336e0b3-held.yml@refs/heads/p0-weather-retry-pair-1336e0b3-20261221-held1'
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$expected_ref" && "$GITHUB_WORKFLOW_REF" == "$expected_workflow" && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          python3 -I - "$GITHUB_EVENT_PATH" "$expected_ref" "$GITHUB_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("weather_pair_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict) and type(repository.get("id")) is int
+              and repository["id"] == 1503109573 and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40 and event.get("after") == sys.argv[3]
+              and event.get("created") is True and event.get("deleted") is False and event.get("forced") is False
+          ):
+              raise SystemExit("weather_pair_provenance=REJECTED")
+          PROVENANCE
+          w=$(mktemp -d /tmp/p0-weather-retry-pair.XXXXXXXX)
+          chmod 755 "$w"
+          umask 077
+          echo "P0=$w" >> "$GITHUB_ENV"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/verify_weather_retry_pair.py" >"$w/verify_weather_retry_pair.py"
+          chmod 644 "$w/lint_warm_bridge.py"
+          cat >"$w/pin-weather-pair" <<'DALVETER_WEATHER_PAIR_PINS'
+          #!/bin/bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          [[ -f lint_warm_bridge.py && ! -L lint_warm_bridge.py ]]
+          [[ -f verify_weather_retry_pair.py && ! -L verify_weather_retry_pair.py ]]
+          printf '%s  %s\n' '8740be33c8fb33863412ee0b65e38bdb3d8f4aa98eb3038cb88b67d4efda4d3d' verify_weather_retry_pair.py | sha256sum --check --status
+          printf '%s  %s\n' 'b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770' lint_warm_bridge.py | sha256sum --check --status
+          DALVETER_WEATHER_PAIR_PINS
+          chmod 755 "$w/pin-weather-pair"
+          "$w/pin-weather-pair"
+          umask 022
+          cat >"$w/integrity" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          phase=$1
+          case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
+          w=$(dirname "$0")
+          sha=1336e0b3861dcc2f5f897d197ea88cc4f29aa302
+          tree=d0143d630a326faafc3327bb98f74f200a9b03a8
+          head_ok=UNAVAILABLE
+          tree_ok=UNAVAILABLE
+          tracked_ok=UNAVAILABLE
+          if id weatherpairjvm >/dev/null 2>&1 && [[ -d "$w/src" && -d "$w/meta.git" ]]; then
+            g=(sudo /usr/bin/setpriv --reuid=weatherpairjvm --regid=weatherpairjvm --init-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/weatherpairjvm GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 /usr/bin/git --no-optional-locks --git-dir="$w/meta.git" --work-tree="$w/src" -c safe.directory="$w/src" -c core.fsmonitor=false -c core.hooksPath=/dev/null)
+            if actual=$("${g[@]}" rev-parse --verify HEAD 2>/dev/null); then
+              if [[ "$actual" == "$sha" ]]; then head_ok=YES; else head_ok=NO; fi
+            fi
+            if actual=$("${g[@]}" rev-parse --verify 'HEAD^{tree}' 2>/dev/null); then
+              if [[ "$actual" == "$tree" ]]; then tree_ok=YES; else tree_ok=NO; fi
+            fi
+            if [[ -e "$w/src/local.properties" || -L "$w/src/local.properties" ]]; then
+              tracked_ok=NO
+            elif actual=$("${g[@]}" status --porcelain=v1 --untracked-files=all 2>/dev/null); then
+              if [[ -z "$actual" ]]; then tracked_ok=YES; else tracked_ok=NO; fi
+            fi
+          fi
+          echo "integrity_phase=$phase head_exact=$head_ok tree_exact=$tree_ok tracked_clean=$tracked_ok"
+          if [[ "$head_ok" == YES && "$tree_ok" == YES ]]; then echo "source=$sha tree=$tree"; fi
+          packages=UNAVAILABLE
+          if result=$(sudo /usr/bin/python3 -I - "$w" /home/weatherpairjvm 2>/dev/null <<'PY'
+          import os, sys
+          def fail(err):
+              raise err
+          count=0
+          for root in sys.argv[1:]:
+              if not os.path.exists(root):
+                  continue
+              if os.path.islink(root) or not os.path.isdir(root):
+                  raise SystemExit(2)
+              for _, dirs, files in os.walk(root, onerror=fail, followlinks=False):
+                  count+=sum(x.lower().endswith((".apk",".aab")) for x in files+dirs)
+          print(count)
+          PY
+          ); then
+            if [[ "$result" =~ ^[0-9]+$ ]]; then packages=$result; fi
+          fi
+          echo "integrity_phase=$phase apk_aab_count=$packages scope=isolated_work_and_gradle_home"
+          [[ "$head_ok" == YES && "$tree_ok" == YES && "$tracked_ok" == YES && "$packages" == 0 ]]
+          while read -r blob source; do
+            [[ -f "$w/src/$source" && ! -L "$w/src/$source" ]]
+            [[ "$("${g[@]}" hash-object --no-filters "$w/src/$source")" == "$blob" ]]
+          done <<'WEATHER_SOURCE_PINS'
+          be23550aed9d6945c30e3dd1cd45669920a6520e app/src/test/java/ru/dikora/app/ui/WeatherGpsForegroundRetryPairUiTest.kt
+          2f142da706b7b0564e3fdc180b80f0a82896203b gradle/verify-no-packaging.init.gradle
+          2c21fe28cb4b247bb0f49a2387386541f857ff60 scripts/diagnostic/robolectric-lock.json
+          WEATHER_SOURCE_PINS
+          SH
+          chmod 755 "$w/integrity"
+          ! id weatherpairjvm >/dev/null 2>&1
+          sudo useradd -m -s /usr/sbin/nologin weatherpairjvm
+          touch "$w/worker-created"
+          sudo chmod 700 /home/weatherpairjvm
+          sha=1336e0b3861dcc2f5f897d197ea88cc4f29aa302
+          mkdir "$w/src"
+          git init -q --bare "$w/meta.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
+          git --git-dir="$w/meta.git" --work-tree="$w/src" -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          chmod -R a-w,go+rX "$w/meta.git"
+          sudo chown -hR weatherpairjvm:weatherpairjvm "$w/src"
+          "$w/integrity" before
+          touch "$w/integrity-before-ok"
+          test ! -e "$w/src/app/build/test-results"
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          "$JAVA_HOME_17_X64/bin/javac" -version | grep -E '^javac 17([.]|$)'
+          test -s "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
+          echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
+      - name: Verify the official Gradle 8.9 archive
+        id: inputs
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          python3 - <<'PY'
+          import urllib.request as u, urllib.parse as p, time
+          class Guard(u.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  t=p.urlsplit(newurl)
+                  if t.scheme!="https" or t.hostname!="release-assets.githubusercontent.com" or t.port not in (443,None) or t.username or t.password:
+                      raise RuntimeError("unapproved_gradle_redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
+          try:
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f:
+                  limit=160*1024*1024
+                  deadline=time.monotonic()+120
+                  if r.status != 200: raise RuntimeError("gradle_http")
+                  written=0
+                  while True:
+                      buf=r.read(1024*1024)
+                      if not buf: break
+                      written+=len(buf)
+                      if written>limit or time.monotonic()>deadline: raise RuntimeError("gradle_download_bound")
+                      f.write(buf)
+          except Exception:
+              raise SystemExit("gradle_distribution_download_failed")
+          PY
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+          # The validated archive is the authority for the extracted distribution.
+          (cd gradle-8.9 && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > gradle-files.lock
+          chmod -R a-w gradle-8.9
+      - name: Limit the dependency bootstrap to official HTTPS repositories
+        id: network
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          # No host listener or firewall edits. Graph and warm each admit
+          # their command into a fresh namespace using the same bridge verified on Lint G.
+          "$P0/pin-weather-pair"
+          test -x /usr/bin/setpriv
+          test -x /usr/bin/unshare
+          test -x /usr/bin/python3
+          cat > sdks.gradle <<'GROOVY'
+          import org.gradle.api.tasks.testing.Test
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          gradle.settingsEvaluated { settings ->
+              def expectedMirror = 'https://maven-central.storage-download.googleapis.com/maven2'
+              def officialGoogle = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+              def repoUrls = { repos ->
+                  repos.findAll { it instanceof MavenArtifactRepository }.collect {
+                      it.url.toString().replaceAll('/+$', '')
+                  }
+              }
+              def pluginUrls = repoUrls(settings.pluginManagement.repositories)
+              def dependencyUrls = repoUrls(settings.dependencyResolutionManagement.repositories)
+              def mirror = System.getenv('DALVETER_CI_MAVEN_MIRROR') == '1' &&
+                  pluginUrls.contains(expectedMirror) && dependencyUrls.contains(expectedMirror)
+              def google = officialGoogle.any { pluginUrls.contains(it) } &&
+                  officialGoogle.any { dependencyUrls.contains(it) }
+              println("repository_config central_mirror=" + mirror + " android_google_maven=" + google)
+              if (!mirror || !google) throw new GradleException('Expected approved repository configuration not active')
+          }
+          gradle.projectsEvaluated {
+              gradle.rootProject.allprojects.each { p ->
+                  p.tasks.withType(Test).configureEach { t ->
+                      t.systemProperty('robolectric.offline', 'true')
+                      if (t.name == 'testDebugUnitTest') {
+                          t.forkEvery = 1L
+                          t.maxParallelForks = 1
+                          t.failFast = false
+                          t.ignoreFailures = false
+                          t.testLogging.showStandardStreams = false
+                          t.reports.junitXml.outputPerTestCase = false
+                          t.reports.junitXml.includeSystemOutLog.set(true)
+                      }
+                      t.systemProperty('robolectric.dependency.dir', System.getenv('DV_ROBOLECTRIC_DIR'))
+                  }
+              }
+          }
+          gradle.taskGraph.whenReady { graph ->
+              if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
+                  throw new GradleException('Only :app:testDebugUnitTest is admitted')
+              }
+              println('DV_WEATHER_PAIR_EXACT_TEST_GRAPH')
+          }
+          GROOVY
+          cat > weather-pair-stage-proof.py <<'PY'
+          import sys
+          from pathlib import Path
+
+          def check(mode, stream):
+              bridge = b"DV_WARM_STAGE_"
+              task = b":app:testDebugUnitTest"
+              rows = {
+                  "graph": task + b" SKIPPED",
+                  "warm": b"> Task " + task,
+              }
+              wanted = [bridge + v for v in (b"LAUNCH", b"NETNS_OK", b"FRONT_OK", b"GRADLE_ATTEMPT")]
+              wanted += [b"repository_config central_mirror=true android_google_maven=true",
+                         b"DV_WEATHER_PAIR_EXACT_TEST_GRAPH", rows[mode],
+                         bridge + b"GRADLE_ZERO", bridge + b"SEAL_OK"]
+              seen = 0
+              size = 0
+              while raw := stream.readline(1024 * 1024 + 1):
+                  size += len(raw)
+                  if len(raw) > 1024 * 1024 or size > 64 * 1024 * 1024 or b"\0" in raw:
+                      return False
+                  line = raw.rstrip(b"\r\n")
+                  if (line.startswith((bridge, b"DV_WEATHER_PAIR_", b"repository_config "))
+                          or line.split(b" ", 1)[0] == task
+                          or line.startswith(b"> Task ") and line[7:].split(b" ", 1)[0] == task):
+                      if seen == len(wanted) or line != wanted[seen]:
+                          return False
+                      seen += 1
+              return seen == len(wanted)
+
+          if __name__ == "__main__":
+              mode, rawpath = sys.argv[1:]
+              path = Path(rawpath)
+              if mode not in ("graph", "warm") or path.is_symlink() or not path.is_file():
+                  raise SystemExit(2)
+              with path.open("rb") as stream:
+                  if not check(mode, stream):
+                      raise SystemExit(2)
+              print("weather_pair_prerequisite=" + mode + " exact_target=YES seal=YES tests_executed=0")
+          PY
+          cat > rungradle <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          [[ $# == 1 ]] || exit 2
+          mode=$1
+          case "$mode" in
+            graph) limit=300; modeargs=(--dry-run) ;;
+            warm) limit=900; modeargs=(--test-dry-run) ;;
+            offline) limit=540; modeargs=(--rerun) ;;
+            *) exit 2 ;;
+          esac
+          root=$(dirname "$0")
+          "$root/pin-weather-pair"
+          cd "$root/src"
+          scope=(
+            --tests ru.dikora.app.ui.WeatherGpsForegroundRetryPairUiTest.retryWithoutExplicitDrain
+            --tests ru.dikora.app.ui.WeatherGpsForegroundRetryPairUiTest.retryWithOneDueMainDrain
+          )
+          g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
+          envs=(/usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/weatherpairjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/weatherpairjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          user=(/usr/bin/setpriv --reuid=weatherpairjvm --regid=weatherpairjvm --init-groups --no-new-privs)
+          task=(:app:testDebugUnitTest "${scope[@]}" "${modeargs[@]}")
+          if [[ "$mode" == offline ]]; then
+            sudo /usr/bin/timeout --kill-after=5s "${limit}s" /usr/bin/unshare --net --pid --fork --kill-child=KILL -- /bin/sh -ec '
+              links=$(ip -o link show) || exit 2
+              [ "$(printf "%s\n" "$links" | wc -l)" -eq 1 ] || exit 2
+              case "$links" in *": lo: "*) ;; *) exit 2 ;; esac
+              ipv4=$(ip route show) || exit 2
+              [ -z "$ipv4" ] || exit 2
+              ipv6=$(ip -6 route show) || exit 2
+              [ -z "$ipv6" ] || exit 2
+              ip link set lo up || exit 2
+              umask 022
+              printf "%s\n" DV_WEATHER_PAIR_OFFLINE_NET_OK
+              exec "$@"
+            ' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "${task[@]}"
+          else
+            sudo /usr/bin/timeout --kill-after=5s "${limit}s" /usr/bin/python3 -I "$root/lint_warm_bridge.py" launch "$(id -u)" "$(id -g)" \
+              "${user[@]}" "${envs[@]}" "${g[@]}" \
+              -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=__DV_PORT__ -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=__DV_PORT__ "${task[@]}"
+          fi
+          SH
+          chmod 755 rungradle
+      - name: Resolve AGP and check no-packaging task graph (not a test)
+        id: graph
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if "$P0/rungradle" graph >"$P0/graph.log" 2>&1; then
+            python3 -I "$P0/weather-pair-stage-proof.py" graph "$P0/graph.log"
+            echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
+          else
+            rc=$?
+            if grep -Eqi "Plugin \[id: 'com[.]android[.]application'.*was not found|Could not (find|resolve) .*com[.]android[.]application[.]gradle[.]plugin:8[.]7[.]3" "$P0/graph.log"; then
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=UNRESOLVED"
+            else
+              echo "graph=BLOCKED graph_exit=$rc agp_resolution=NOT_ESTABLISHED"
+            fi
+            exit "$rc"
+          fi
+      - name: Verify pinned Robolectric SDKs from the Google Cloud Maven Central mirror
+        id: robo
+        timeout-minutes: 6
+        if: success() && steps.graph.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          mkdir sdks
+          GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git --git-dir="$P0/meta.git" show '1336e0b3861dcc2f5f897d197ea88cc4f29aa302:scripts/diagnostic/robolectric-lock.json' > "$P0/robo-lock.json"
+          echo 'robo_stage=PROBING required=34,35 optional=26,27 redirects=DENIED'
+          fetch_sdk() {
+            local api=$1 version=$2 file pin host part url status rc verdict
+            file="android-all-instrumented-$version.jar"
+            if ! pin=$(jq -er --arg n "$file" '.[$n]' "$P0/robo-lock.json") || [[ ! "$pin" =~ ^[0-9a-f]{128}$ ]]; then
+              echo "robo_sdk_api=$api pin=INVALID"
+              return 1
+            fi
+            for host in maven-central.storage-download.googleapis.com; do
+              part=$(mktemp sdks/.pending.XXXXXXXX) || return 1
+              url="https://$host/maven2/org/robolectric/android-all-instrumented/$version/$file"
+              rc=0
+              status=$(curl --disable --noproxy '*' --proto '=https' --tlsv1.2 --max-redirs 0 --retry 0 --silent --connect-timeout 12 --max-time 100 --max-filesize 400000000 --output "$part" --write-out '%{http_code}' "$url" 2>/dev/null) || rc=$?
+              [[ "$status" =~ ^[0-9]{3}$ ]] || status=000
+              verdict=NOT_CHECKED
+              if [[ "$rc" == 0 && "$status" == 200 ]]; then
+                if printf '%s  %s\n' "$pin" "$part" | sha512sum -c --status; then
+                  if chmod 644 "$part" && mv -- "$part" "sdks/$file"; then
+                    echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=VERIFIED hash=$pin"
+                    return 0
+                  fi
+                  verdict=LOCAL_PROMOTION_FAILED
+                else
+                  verdict=MISMATCH
+                fi
+              elif [[ "$status" == 3[0-9][0-9] ]]; then
+                verdict=REDIRECT_REJECTED
+              fi
+              echo "robo_sdk_api=$api origin=$host curl_rc=$rc http=$status sha512=$verdict"
+              unlink -- "$part" || return 1
+            done
+            echo "robo_sdk_api=$api result=NO_VERIFIED_MIRROR_JAR"
+            return 1
+          }
+          required=0
+          extra=0
+          if fetch_sdk 34 14-robolectric-10818077-i7; then required=$((required+1)); fi
+          if fetch_sdk 35 15-robolectric-12650502-i7; then required=$((required+1)); fi
+          echo 'robo_sdk_optional=NOT_PROBED_OUTSIDE_PINNED_SCOPE'
+          echo "robo_sha512_verified_required=$required/2 robo_sha512_verified_optional=$extra/2"
+          if [[ "$required" != 2 ]]; then
+            echo 'robo_stage=BLOCKED_REQUIRED_JARS_NOT_VERIFIED'
+            exit 1
+          fi
+          echo 'robo_stage=REQUIRED_JARS_VERIFIED'
+      - name: Populate clean dependencies and compile, without running test bodies
+        id: warm
+        timeout-minutes: 16
+        if: success() && steps.graph.outcome == 'success' && steps.robo.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          "$P0/rungradle" warm >"$P0/warm.log" 2>&1
+          python3 -I "$P0/weather-pair-stage-proof.py" warm "$P0/warm.log"
+          # Refuse symlink parents before quarantining dry-run output.
+          for component in src src/app src/app/build src/app/build/test-results; do
+            [[ ! -L "$P0/$component" ]]
+          done
+          j="$P0/src/app/build/test-results/testDebugUnitTest"
+          [[ ! -L "$j" ]]
+          if [[ -e "$j" ]]; then
+            [[ -d "$j" && ! -e "$P0/quarantined-warm-xml" && ! -L "$P0/quarantined-warm-xml" ]]
+            sudo mv -T -- "$j" "$P0/quarantined-warm-xml"
+          fi
+          [[ ! -e "$j" && ! -L "$j" ]]
+          python3 -I - "$P0" <<'PY'
+          import pathlib,re,sys
+          root=pathlib.Path(sys.argv[1])
+          with (root/"warm.log").open("rb") as stream:
+              log=stream.read(4*1024*1024).decode("utf-8","replace")
+          allowed={"SKIPPED","NO-SOURCE","UP-TO-DATE","FROM-CACHE","FAILED"}
+          for item in ("processDebugResources","compileDebugKotlin","compileDebugJavaWithJavac","kspDebugKotlin","compileDebugUnitTestKotlin","compileDebugUnitTestJavaWithJavac"):
+              match=re.search(r"^> Task :app:"+item+r"(?: ([^\r\n]+))?$",log,re.M)
+              if not match:
+                  outcome="NOT_OBSERVED"
+              else:
+                  suffix=match.group(1)
+                  outcome="OBSERVED_NO_SUFFIX" if suffix is None else suffix if suffix in allowed else "UNKNOWN"
+              print("warm_task="+item+" outcome="+outcome)
+          build = root / "src/app/build"
+          def good(file): return file.is_file() and not file.is_symlink() and file.stat().st_size > 0
+          found = sum(1 for file in (build / "intermediates").rglob("R.jar") if good(file))
+          entry = "ru/dikora/app/ui/WeatherGpsForegroundRetryPairUiTest.class"
+          compiled = any(good(file) and file.relative_to(build).as_posix().endswith("/" + entry)
+                         for file in build.rglob("WeatherGpsForegroundRetryPairUiTest.class"))
+          print("warm_R_jar_count=" + str(found))
+          if not found or not compiled:
+              raise SystemExit("weather_pair_warm_inputs=BLOCKED")
+          PY
+          echo 'warm=READY actual_prerequisites=READY test_bodies=NOT_RUN'
+      - name: Verify exact tracked source and no APK/AAB again after writable warm-up
+        id: preoffline
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/pin-weather-pair"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
+          "$P0/integrity" pre-offline
+          touch "$P0/integrity-pre-offline-ok"
+      - name: Execute the two GPS retry arms, network isolated
+        id: test
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          j="$P0/src/app/build/test-results/testDebugUnitTest"
+          [[ ! -e "$j" && ! -L "$j" ]]
+          umask 077
+          set -o noclobber
+          [[ ! -e "$P0/started" && ! -L "$P0/started" && ! -e "$P0/exit" && ! -L "$P0/exit" ]]
+          : >"$P0/started"
+          set +e
+          "$P0/rungradle" offline >"$P0/test.log" 2>&1
+          rc=$?
+          set -e
+          echo "$rc" >"$P0/exit"
+          echo "gradle_exit=$rc"
+          exit "$rc"
+      - name: Stop isolated processes and check integrity even on failure
+        id: post
+        timeout-minutes: 2
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${P0:-}" && -x "$P0/integrity" && -f "$P0/worker-created" && ! -L "$P0/worker-created" ]]
+          uid=$(id -u weatherpairjvm)
+          if sudo pgrep -u "$uid" >/dev/null; then
+            sudo pkill -KILL -u "$uid" || [[ $? == 1 ]]
+          else
+            [[ $? == 1 ]]
+          fi
+          for _ in {1..20}; do if ! sudo pgrep -u "$uid" >/dev/null; then break; fi; sleep .1; done
+          if sudo pgrep -u "$uid" >/dev/null; then echo 'weather_pair_runtime=BLOCKED_PROCESS_REMAINS'; exit 2; else [[ $? == 1 ]]; fi
+          "$P0/integrity" after
+          "$P0/pin-weather-pair"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
+      - name: Publish only safe stage and exact-case evidence, never raw XML or stdout
+        if: always() && !cancelled()
+        timeout-minutes: 2
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          INPUTS: ${{ steps.inputs.outcome }}
+          NETWORK: ${{ steps.network.outcome }}
+          GRAPH: ${{ steps.graph.outcome }}
+          ROBO: ${{ steps.robo.outcome }}
+          WARM: ${{ steps.warm.outcome }}
+          PRE_OFFLINE: ${{ steps.preoffline.outcome }}
+          TEST_STAGE: ${{ steps.test.outcome }}
+          POST: ${{ steps.post.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${P0:-}" && -x "$P0/pin-weather-pair" ]] || { echo 'weather_retry_pair_receipt=BLOCKED_PREPARE'; exit 2; }
+          "$P0/pin-weather-pair"
+          python3 -I "$P0/verify_weather_retry_pair.py"
