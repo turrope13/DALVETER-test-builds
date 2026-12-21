@@ -2,13 +2,13 @@ name: P0 isolated map offline entry witnesses on Robolectric API 34
 on:
   push:
     # One freshly created branch per reviewed controller. Never delete/recreate or reuse this name.
-    branches: [p0-map-offline-witness-a855d6dd-20261221-e-bridge]
+    branches: [p0-map-offline-witness-a855d6dd-20261221-g-reviewed1]
 permissions: {}
 jobs:
   map:
-    # HOLD: unlock only in a separately reviewed commit after exact Lint E
-    # 26067367c1a5874d08151a4cdb860264184f1249 shows real EXACT_DRY_RUN_READY
-    # and SEAL_OK for the pinned bridge below. A synthetic fixture is not readiness.
+    # HOLD: Lint G 3a157416ad316a25071a15d14e209c0396b4b5f4 / job 156615841643
+    # proved the identical pinned bridge seals and offline Lint runs on its separate source.
+    # This map controller still requires its own review, fresh one-shot ref and exact offline XML.
     if: >-
       false &&
       github.event_name == 'push' &&
@@ -16,8 +16,8 @@ jobs:
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-e-bridge' &&
-      github.event.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-e-bridge' &&
+      github.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-g-reviewed1' &&
+      github.event.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-g-reviewed1' &&
       github.event.created == true &&
       toJSON(github.event.created) == 'true' &&
       github.event.deleted == false &&
@@ -167,7 +167,7 @@ jobs:
           set -euo pipefail
           cd "$P0"
           # No host listener or firewall edits. Graph and warm each admit
-          # their command into a fresh namespace using the pinned E bridge.
+          # their command into a fresh namespace using the same bridge verified on Lint G.
           "$P0/pin-map"
           test -x /usr/bin/setpriv
           test -x /usr/bin/unshare
@@ -209,8 +209,49 @@ jobs:
               if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
                   throw new GradleException('Only :app:testDebugUnitTest is admitted')
               }
+              println('DV_MAP_EXACT_TEST_GRAPH')
           }
           GROOVY
+          cat > map-stage-proof.py <<'PY'
+          import sys
+          from pathlib import Path
+
+          def check(mode, stream):
+              bridge = b"DV_WARM_STAGE_"
+              task = b":app:testDebugUnitTest"
+              rows = {
+                  "graph": task + b" SKIPPED",
+                  "warm": b"> Task " + task,
+              }
+              wanted = [bridge + v for v in (b"LAUNCH", b"NETNS_OK", b"FRONT_OK", b"GRADLE_ATTEMPT")]
+              wanted += [b"repository_config central_mirror=true android_google_maven=true",
+                         b"DV_MAP_EXACT_TEST_GRAPH", rows[mode],
+                         bridge + b"GRADLE_ZERO", bridge + b"SEAL_OK"]
+              seen = 0
+              size = 0
+              while raw := stream.readline(1024 * 1024 + 1):
+                  size += len(raw)
+                  if len(raw) > 1024 * 1024 or size > 64 * 1024 * 1024 or b"\0" in raw:
+                      return False
+                  line = raw.rstrip(b"\r\n")
+                  if (line.startswith((bridge, b"DV_MAP_", b"repository_config "))
+                          or line.split(b" ", 1)[0] == task
+                          or line.startswith(b"> Task ") and line[7:].split(b" ", 1)[0] == task):
+                      if seen == len(wanted) or line != wanted[seen]:
+                          return False
+                      seen += 1
+              return seen == len(wanted)
+
+          if __name__ == "__main__":
+              mode, rawpath = sys.argv[1:]
+              path = Path(rawpath)
+              if mode not in ("graph", "warm") or path.is_symlink() or not path.is_file():
+                  raise SystemExit(2)
+              with path.open("rb") as stream:
+                  if not check(mode, stream):
+                      raise SystemExit(2)
+              print("map_prerequisite=" + mode + " exact_target=YES seal=YES tests_executed=0")
+          PY
           cat > rungradle <<'SH'
           #!/bin/bash
           set -euo pipefail
@@ -234,8 +275,8 @@ jobs:
           if [[ "$mode" == offline ]]; then
             sudo /usr/bin/timeout --kill-after=5s "${limit}s" /usr/bin/unshare --net --pid --fork --kill-child=KILL -- /bin/sh -ec '
               links=$(ip -o link show)
-              [ "$(printf '%s\n' "$links" | wc -l)" -eq 1 ]
-              case "$links" in *': lo: '*) ;; *) exit 2 ;; esac
+              [ "$(printf "%s\n" "$links" | wc -l)" -eq 1 ]
+              case "$links" in *": lo: "*) ;; *) exit 2 ;; esac
               ipv4=$(ip route show)
               [ -z "$ipv4" ]
               ipv6=$(ip -6 route show)
@@ -258,6 +299,7 @@ jobs:
         run: |
           set -euo pipefail
           if "$P0/rungradle" graph >"$P0/graph.log" 2>&1; then
+            python3 -I "$P0/map-stage-proof.py" graph "$P0/graph.log"
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -331,6 +373,7 @@ jobs:
         run: |
           set -euo pipefail
           "$P0/rungradle" warm >"$P0/warm.log" 2>&1
+          python3 -I "$P0/map-stage-proof.py" warm "$P0/warm.log"
           # Refuse symlink parents before quarantining dry-run output.
           for component in src src/app src/app/build src/app/build/test-results; do
             [[ ! -L "$P0/$component" ]]
