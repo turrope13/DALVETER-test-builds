@@ -7,14 +7,20 @@ readonly w="$PWD"
 readonly vault="$w/private"
 [[ "$w" =~ ^/tmp/dv-lint-9de\.[A-Za-z0-9]{8}$ && -d "$w" && ! -L "$w" &&
    -d "$vault" && ! -L "$vault" && "$(stat -c '%u:%a' "$vault")" == "$(id -u):700" ]]
-readonly java="$(realpath -e -- "$1")" sdk="$(realpath -e -- "$2")"
+readonly tools="$w/toolchain" archive="$vault/archives"
+readonly java="$tools/jdk-17" sdk="$tools/android-sdk"
+readonly recovery=5663feafab15b6242bfd1efef04b11f2318aa01a
+[[ "$#" == 0 ]]
+
 readonly source=9de4f16bb925a9ef0a43f1774e86a9a7c54efe54
 readonly tree=9e93e7e40ee20462507ee5eb587ed5dbbcf41f25
-readonly dist=d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab
 readonly begin="$(/usr/bin/python3 -I -c 'import time;print(time.monotonic_ns())')"
 py=(/usr/bin/python3 -I "$w/lint_9de_receipt.py")
 gitclean=(/usr/bin/env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 /usr/bin/git --no-replace-objects -c credential.helper= -c http.followRedirects=false -c core.hooksPath=/dev/null -c core.fsmonitor=false)
 stage=toolchain
+checkout_step=NOT_STARTED
+checkout_tick=$SECONDS
+checkout_mark() { checkout_step=$1; checkout_tick=$SECONDS; }
 active_user=
 result=
 stage_seconds=0
@@ -56,56 +62,60 @@ finalize() {
         printf '%s\n' "$result"
         exit "$rc"
     fi
-    printf 'tz03_lint=BLOCKED stage=%s seconds=%d offline_phase=%s comparator=NOT_RUN\n' "$stage" "$stage_seconds" "$offline_phase"
+    local checkout_seconds=0
+    if [[ "$checkout_step" != READY ]]; then checkout_seconds=$((SECONDS-checkout_tick)); fi
+    printf 'tz03_lint=BLOCKED stage=%s seconds=%d checkout_step=%s checkout_step_seconds=%d offline_phase=%s comparator=NOT_RUN\n' \
+        "$stage" "$stage_seconds" "$checkout_step" "$checkout_seconds" "$offline_phase"
     exit 2
 }
 trap finalize EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-# Known historical toolchain versions; never send hosted environment through to Gradle.
-[[ "$java" == /* && "$sdk" == /* && -x "$java/bin/javac" &&
-   -s "$sdk/platforms/android-35/android.jar" && -x "$sdk/build-tools/34.0.0/aapt2" ]]
-[[ "$("$java/bin/javac" -version 2>&1)" == 'javac 17.0.21.1' ]]
-[[ "$("$sdk/build-tools/34.0.0/aapt2" version 2>&1)" == 'Android Asset Packaging Tool (aapt) 2.19-10229193' ]]
+# Same exact portable installer/lock and four authorized official archives used
+# by the successful clean-offline compilation. Never mutate the runner image.
+checkout_mark HOST_PREFLIGHT
 for bin in /usr/bin/unshare /usr/bin/setpriv /usr/bin/timeout /usr/sbin/ip; do [[ -x "$bin" ]]; done
 "${py[@]}" budget "$w" "$begin" 650 >/dev/null
+mkdir -m 700 "$archive" "$vault/recovery"
+checkout_mark TOOLCHAIN_RECOVERY_FETCH
+"${gitclean[@]}" init -q --bare "$vault/recovery.git"
+timeout --kill-after=5s 120s "${gitclean[@]}" "--git-dir=$vault/recovery.git" fetch \
+    -q --no-tags --no-recurse-submodules --depth=1 https://github.com/turrope13/DALVETER.git "$recovery" \
+    >"$vault/toolchain-fetch.log" 2>&1
+[[ "$("${gitclean[@]}" "--git-dir=$vault/recovery.git" rev-parse --verify FETCH_HEAD)" == "$recovery" ]]
+checkout_mark TOOLCHAIN_PINS
+for name in dalveter_verify_toolchain.py dalveter-linux-x64-toolchain.lock.json; do
+    "${gitclean[@]}" "--git-dir=$vault/recovery.git" cat-file blob "$recovery:scripts/local/$name" >"$vault/recovery/$name"
+done
+(cd "$vault/recovery"; sha256sum --check --status <<'TOOLS'
+c30ed177b57eb92a5e970bbe810e72cf58aa9ded02f78e35d9fb6d6c0b20aba9  dalveter_verify_toolchain.py
+e962e86be842c0035ddf3b0176343709ff884298330d836cb5e9c3619187b562  dalveter-linux-x64-toolchain.lock.json
+TOOLS
+)
+checkout_mark TOOLCHAIN_ARCHIVES
+timeout --kill-after=5s 550s /usr/bin/python3 -I "$vault/recovery/dalveter_verify_toolchain.py" \
+    --archives "$archive" --download >"$vault/toolchain-download.log" 2>&1
+grep -Fxq 'PASS archive download 4/4; archive layout, install, AGP, Robolectric, tests and packaging NOT RUN' \
+    "$vault/toolchain-download.log"
+checkout_mark TOOLCHAIN_INSTALL
+timeout --kill-after=5s 170s /usr/bin/python3 -I "$vault/recovery/dalveter_verify_toolchain.py" \
+    --archives "$archive" --install "$tools" >"$vault/toolchain-install.log" 2>&1
+grep -Fxq 'PASS isolated install 4/4; AGP, Robolectric, tests and packaging NOT RUN' "$vault/toolchain-install.log"
+checkout_mark TOOLCHAIN_SEAL
+chmod -R a-w,go+rX "$tools"
+"${py[@]}" tools "$tools" >"$vault/toolchain.lock"
+[[ "$("$java/bin/javac" -version 2>&1)" == 'javac 17.0.21.1' ]]
+[[ "$("$sdk/build-tools/34.0.0/aapt2" version 2>&1)" == 'Android Asset Packaging Tool (aapt) 2.19-10229193' ]]
+[[ -s "$sdk/platforms/android-35/android.jar" && -x "$tools/gradle-8.9/bin/gradle" ]]
 
-stage=gradle_distribution
-/usr/bin/timeout --kill-after=5s 160s /usr/bin/python3 -I - "$vault/gradle.zip" <<'DOWNLOAD' >"$vault/distribution.log" 2>&1
-import sys, time, urllib.parse, urllib.request as req
-class Redirect(req.HTTPRedirectHandler):
-    def redirect_request(self,request,fp,code,msg,headers,url):
-        x=urllib.parse.urlsplit(url)
-        if (x.scheme!="https" or x.hostname!="release-assets.githubusercontent.com"
-                or x.port not in (443,None) or x.username or x.password):
-            raise ValueError("redirect")
-        return super().redirect_request(request,fp,code,msg,headers,url)
-url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
-deadline=time.monotonic()+120
-loader=req.build_opener(req.ProxyHandler({}),Redirect)
-with loader.open(url,timeout=60) as response,open(sys.argv[1],"xb") as out:
-    if response.status!=200: raise ValueError("http")
-    total=0
-    while part:=response.read(1024*1024):
-        total+=len(part)
-        if total>160*1024*1024 or time.monotonic()>deadline: raise ValueError("bound")
-        out.write(part)
-DOWNLOAD
-printf '%s  %s\n' "$dist" "$vault/gradle.zip" | sha256sum --check --status
-(umask 022; unzip -q "$vault/gradle.zip" -d "$w") >"$vault/unzip.log" 2>&1
-chmod -R a-w,go+rX "$w/gradle-8.9"
-(cd "$w/gradle-8.9"; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) >"$vault/gradle.lock"
-sha256sum "$java/bin/java" "$java/bin/javac" "$sdk/platforms/android-35/android.jar" \
-    "$sdk/build-tools/34.0.0/aapt2" >"$vault/sdk.lock"
 inputs() {
-    (cd "$w/gradle-8.9"; sha256sum --check --status "$vault/gradle.lock")
-    sha256sum --check --status "$vault/sdk.lock"
-    printf '%s  %s\n' "$dist" "$vault/gradle.zip" | sha256sum --check --status
+    "${py[@]}" tools "$tools" >"$vault/toolchain.recheck"
+    cmp -s "$vault/toolchain.lock" "$vault/toolchain.recheck"
     (cd "$w"; sha256sum --check --status "$vault/controllers.lock")
     sudo -n "${worker[@]}" /bin/sh -eu -c '
         for p; do test -r "$p"; test ! -w "$p"; done
-    ' sh "$w/gradle-8.9" "$w/gradle-8.9/bin/gradle" "$java" "$java/bin/java" "$sdk" \
+    ' sh "$tools/gradle-8.9" "$tools/gradle-8.9/bin/gradle" "$java" "$java/bin/java" "$sdk" \
          "$sdk/platforms/android-35" "$sdk/build-tools/34.0.0" "$sdk/platforms/android-35/android.jar" "$sdk/build-tools/34.0.0/aapt2" "$w/lint-graph.init.gradle"
 }
 scan() {
@@ -161,18 +171,25 @@ run_exact() {
                   "JAVA_TOOL_OPTIONS=-Duser.home=$home -Djava.io.tmpdir=$home/tmp" LC_ALL=C.UTF-8)
     stage=checkout
     stage_seconds=0
+    checkout_mark WORKER_ACCOUNT
     mkdir -m 700 "$area"
     if id "$username" >/dev/null 2>&1; then return 2; fi
     sudo -n useradd -M -U -d "$home" -s /usr/sbin/nologin "$username"
     active_user=$username
+    checkout_mark SOURCE_REPOSITORY_INIT
     mkdir -m 755 "$src"
     "${gitclean[@]}" init -q --bare "$meta"
+    checkout_mark SOURCE_FETCH
     timeout --kill-after=5s 120s "${gitclean[@]}" "--git-dir=$meta" fetch -q --no-tags --no-recurse-submodules --depth=1 \
         https://github.com/turrope13/DALVETER.git "$source" >"$shadow.fetch.log" 2>&1
     [[ "$("${gitclean[@]}" "--git-dir=$meta" rev-parse --verify FETCH_HEAD)" == "$source" ]]
+    checkout_mark SOURCE_PINS
+    [[ "$("${gitclean[@]}" "--git-dir=$meta" rev-parse --verify "$source^{tree}")" == "$tree" ]]
     check_source_config
+    checkout_mark SOURCE_MATERIALIZE
     (umask 022; "${gitclean[@]}" "--git-dir=$meta" "--work-tree=$src" checkout -q --detach "$source") \
         >"$shadow.checkout.log" 2>&1
+    checkout_mark WORKER_TREE
     chmod -R a-w,go+rX "$meta"
     sudo -n chown -hR "$username:$username" "$src"
     sudo -n chown "$username:$username" "$area"
@@ -182,8 +199,11 @@ run_exact() {
         test -r "$1/app/build.gradle.kts"; test ! -e "$1/app/build"; test ! -L "$1/app/build"
         test ! -e "$1/.gradle"; test ! -L "$1/.gradle"; test ! -e "$2/gradle"; test ! -L "$2/gradle"
     ' sh "$src" "$home"
+    checkout_mark SOURCE_INTEGRITY
     integrity
+    checkout_mark RUNNER_INPUTS
     inputs
+    checkout_mark READY
 
     stage=warm_prerequisites
     limit=$("${py[@]}" budget "$w" "$begin" 650)
@@ -192,7 +212,7 @@ run_exact() {
     rc=0
     sudo -n /bin/sh -eu -c 'cd "$1"; shift; exec "$@"' sh "$src" /usr/bin/timeout --kill-after=5s "${limit}s" \
       /usr/bin/python3 -I "$w/lint_warm_bridge.py" \
-      launch "$(id -u)" "$(id -g)" "${worker[@]}" "${shared[@]}" DV_LINT_MODE=warm "$w/gradle-8.9/bin/gradle" \
+      launch "$(id -u)" "$(id -g)" "${worker[@]}" "${shared[@]}" DV_LINT_MODE=warm "$tools/gradle-8.9/bin/gradle" \
       "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=__DV_PORT__" \
       "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=__DV_PORT__" \
       "${args[@]}" :app:dalveterPrepareLintDebug </dev/null >>"$shadow.warm.log" 2>&1 || rc=$?
@@ -226,7 +246,7 @@ run_exact() {
         printf "%s\n" DV_TZ03_LOOPBACK_ONLY
         exec "$@"
       ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime \
-      "$w/gradle-8.9/bin/gradle" --offline "${args[@]}" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
+      "$tools/gradle-8.9/bin/gradle" --offline "${args[@]}" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
     ended=$(/usr/bin/python3 -I -c 'import time;print(time.time_ns())')
     waitlint=$((SECONDS-tick))
     stage_seconds=$waitlint

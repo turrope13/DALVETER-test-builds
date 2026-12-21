@@ -184,6 +184,59 @@ def cache_manifest(root):
     print(f"{files} {size} {digest.hexdigest()}")
 
 
+def tool_node(root, path, meta, owner):
+    mode = stat.S_IMODE(meta.st_mode)
+    need(meta.st_uid == owner and not (mode & 0o7000))
+    if stat.S_ISLNK(meta.st_mode):
+        target = os.readlink(path)
+        need(not os.path.isabs(target) and not any(ord(ch) < 32 or ord(ch) == 127 for ch in target))
+        final = path.resolve(strict=True)
+        need(final != root and final.is_relative_to(root) and (final.is_dir() or final.is_file()))
+        return ["link", target, final.relative_to(root).as_posix()]
+    need(not (mode & 0o222))
+    if stat.S_ISDIR(meta.st_mode):
+        return ["dir", mode]
+    need(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1 and 0 <= meta.st_size <= 512 * 1024**2)
+    with os.fdopen(os.open(path, O), "rb") as file:
+        a = os.fstat(file.fileno())
+        need((a.st_dev, a.st_ino, a.st_uid, a.st_mode, a.st_size, a.st_nlink)
+             == (meta.st_dev, meta.st_ino, meta.st_uid, meta.st_mode, meta.st_size, meta.st_nlink))
+        digest = hashlib.file_digest(file, "sha256").hexdigest()
+        b = os.fstat(file.fileno())
+        need((a.st_mtime_ns, a.st_ctime_ns, a.st_size, a.st_nlink)
+             == (b.st_mtime_ns, b.st_ctime_ns, b.st_size, b.st_nlink))
+    return ["file", mode, meta.st_size, digest]
+
+
+def tool_inventory(raw_root):
+    root = Path(raw_root)
+    need(root.is_absolute() and root.resolve(strict=True) == root and root.is_dir())
+    need({p.name for p in root.iterdir()} == {"jdk-17", "gradle-8.9", "android-sdk"})
+    owner = os.geteuid()
+    root_node = tool_node(root, root, root.lstat(), owner)
+    digest = hashlib.sha256(json.dumps(root_node, separators=(",", ":")).encode("ascii") + b"\n")
+    nodes, size = 0, 0
+    def fail(error):
+        raise error
+    for parent, directories, names in os.walk(root, onerror=fail, followlinks=False):
+        at = Path(parent)
+        directories.sort()
+        for name in sorted(directories + names):
+            p = at / name
+            key = p.relative_to(root).as_posix()
+            need(not any(ord(ch) < 32 or ord(ch) == 127 for ch in key))
+            meta = p.lstat()
+            nodes += 1
+            if stat.S_ISREG(meta.st_mode):
+                size += meta.st_size
+            need(nodes <= 50000 and size <= 4 * 1024**3)
+            row = [key] + tool_node(root, p, meta, owner)
+            digest.update(json.dumps(row, ensure_ascii=True,
+                                     separators=(",", ":")).encode("ascii") + b"\n")
+    need(nodes > 100 and size > 100 * 1024**2)
+    print(f"{nodes} {size} {digest.hexdigest()}")
+
+
 def budget(root, start, cap):
     started = int(start)
     cap = int(cap)
@@ -204,7 +257,8 @@ def budget(root, start, cap):
 def main():
     key, *args = sys.argv[1:]
     operations = {"absent": (1, absent), "copy": (3, read_report), "attest": (3, attest),
-                  "cache": (1, cache_manifest), "budget": (3, budget), "phase": (1, phase)}
+                  "cache": (1, cache_manifest), "budget": (3, budget), "phase": (1, phase),
+                  "tools": (1, tool_inventory)}
     size, f = operations[key]
     need(len(args) == size)
     f(*args)
