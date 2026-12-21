@@ -9,7 +9,6 @@ jobs:
     # HOLD. Use only the original standalone overview and root-pointer paired tests.
     # This is not the newer bottom-tab route, image or device witness.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
