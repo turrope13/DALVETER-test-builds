@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-held2]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-held1
+  group: p0-api35-aosp35-050aa607-20261221-held2
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-held2' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held2'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-held2'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-held2'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -68,7 +68,7 @@ jobs:
           echo "DV_PROV=$w" >> "$GITHUB_ENV"
           chmod 0755 "$w"
           case "${ANDROID_HOME:-}" in /usr/local/lib/android/sdk) ;; *) echo SDK_TOOLCHAIN >"$w/prepare-block"; exit 2 ;; esac
-          [[ -x "${JAVA_HOME_17_X64:-}/bin/java" && -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" && -x "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" ]] || { echo SDK_TOOLCHAIN >"$w/prepare-block"; exit 2; }
+          [[ -x /usr/bin/python3 && -x /usr/bin/setpriv && -x /usr/bin/unshare ]] || { echo SDK_TOOLCHAIN >"$w/prepare-block"; exit 2; }
           [[ "$(uname -m)" == x86_64 ]] || { echo HOST_ARCH >"$w/prepare-block"; exit 2; }
           test -c /dev/kvm || { echo KVM_UNAVAILABLE >"$w/prepare-block"; exit 2; }
           sudo -n useradd -m -s /usr/sbin/nologin dvprov35 || { echo AVD_ISOLATION >"$w/prepare-block"; exit 2; }
@@ -88,26 +88,26 @@ jobs:
           block() { echo "$1" >"$w/archive-block"; exit 2; }
           runner_sdk="$ANDROID_HOME"
           sdk="$w/sdk"
-          java="$JAVA_HOME_17_X64"
-          tools="$runner_sdk/cmdline-tools/latest/bin"
-          # This preinstalled CLI/Java are part of the trusted runner image. Never update their SDK root.
+          java="$w/toolchain/zulu17.70.201-ca-jdk17.0.21.1-linux_x64"
+          tools="$w/toolchain/cmdline-tools/bin"
+          # The runner SDK is a read-only source for a pre-existing, exact accepted receipt only.
           python3 -I - "$w" >"$w/private/disk.log" 2>&1 <<'PYDISK' || block SDK_STORAGE
           import shutil,sys
           if shutil.disk_usage(sys.argv[1]).free < 8 * 1024**3:
               raise SystemExit(2)
           PYDISK
-          mkdir -m 0755 "$sdk" "$sdk/licenses"
+          mkdir -m 0755 "$sdk" "$sdk/licenses" "$w/toolchain"
           mkdir -m 0700 "$w/private/.android" "$w/private/tmp"
           # The published Ubuntu runner build makes the preinstalled SDK tree a+rwx.
           # Typed clean-runner provenance permits a bounded stable read there; the
-          # actual record must still match the separately authorized exact digest.
+          # complete file must match the separately authorized receipt byte-for-byte.
           # Never construct a license, select a second license, or run --licenses.
           rc=0
           /usr/bin/python3 -I - "$runner_sdk/licenses" "$sdk/licenses" >"$w/private/license.out" 2>"$w/private/license.err" <<'PYLICENSE' || rc=$?
           import hashlib, os, re, stat, sys
           from pathlib import Path
 
-          ACCEPTED_RECORD_SHA256 = "e4cb32e27aa4991e39e1082d82812a85dd2500c0adc55f228cc4660b32148505"
+          ACCEPTED_FILE_SHA256 = "c43fa37686457c3f18caa3607945f4ec52a9d1beaaad8117e50dc4e863270c85"
           NAME = "android-sdk-license"
 
           def copy_existing_record(source, destination):
@@ -131,13 +131,12 @@ jobs:
               if (not 1 <= len(rows) <= 16 or len(set(rows)) != len(rows)
                       or any(re.fullmatch(rb"[0-9a-f]{40}", row) is None for row in rows)):
                   return "SDK_LICENSE_SOURCE_UNSAFE"
-              matches = [row for row in rows if hashlib.sha256(row).hexdigest() == ACCEPTED_RECORD_SHA256]
-              if len(matches) != 1:
+              if len(rows) != 1 or hashlib.sha256(raw).hexdigest() != ACCEPTED_FILE_SHA256:
                   return "SDK_LICENSE_APPROVED_RECORD_MISSING"
               try:
                   fd = os.open(destination / NAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                   with os.fdopen(fd, "wb") as stream:
-                      stream.write(matches[0])
+                      stream.write(raw)
               except OSError:
                   return "SDK_LICENSE_COPY_FAILED"
               return "SDK_LICENSE_EXISTING_APPROVED_RECORD"
@@ -158,19 +157,17 @@ jobs:
             2:SDK_LICENSE_SOURCE_MISSING|2:SDK_LICENSE_SOURCE_UNSAFE|2:SDK_LICENSE_APPROVED_RECORD_MISSING|2:SDK_LICENSE_COPY_FAILED) block "$licensed" ;;
             *) block SDK_LICENSE_NOT_AVAILABLE ;;
           esac
-          # Stable channel is not a version lock. The installer cannot mutate the runner SDK
-          # root: use the explicit new SDK root, private user settings/tmp, and closed stdin.
-          env -i HOME="$w/private" ANDROID_USER_HOME="$w/private/.android" TMPDIR="$w/private/tmp" JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$w/private/tmp" JAVA_HOME="$java" ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" PATH="$java/bin:/usr/bin:/bin" "$tools/sdkmanager" --sdk_root="$sdk" --channel=0 --install 'emulator' 'platform-tools' 'system-images;android-35;default;x86_64' </dev/null >"$w/private/install.log" 2>&1 || block SDK_STABLE_INSTALL
           cat > "$w/verify-sdk.py" <<'PYVERIFY'
           #!/usr/bin/env python3
           """Verify approved Google SDK archives and compare all installed payload files. No extraction."""
           import hashlib
           import os
+          import posixpath
           import re
           import shutil
           import stat
           import sys
-          import tempfile
+          import tarfile
           import time
           import urllib.error
           import urllib.request
@@ -179,7 +176,20 @@ jobs:
           from pathlib import Path
           
           SDK = "https://dl.google.com/android/repository/"
-          # Google stable metadata: emulator/platform-tools and sys-img/android/sys-img2-4.xml.
+          IMAGE_ORIGIN = "sys-img/android/"
+          LICENSE_ID = "android-sdk-license"
+          META_LICENSE_SHA256 = "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16"
+          INSTALLED_LICENSE_SHA256 = "aaf80cd0aee7e569ffa8a4be1b61189c0fefccf23068e38dfafe336289b8c723"
+          JDK_DIR = "zulu17.70.201-ca-jdk17.0.21.1-linux_x64"
+          JDK_URL = "https://cdn.azul.com/zulu/bin/" + JDK_DIR + ".tar.gz"
+          JDK_SHA256 = "2837aee74267e02106ee6006809bb0de23ccfa43bf5005621517194b79975695"
+          JDK_BYTES = 198623362
+          CLI = ("cmdline-tools", "cmdline-tools;19.0", "cmdline-tools", "19.0",
+                 "commandlinetools-linux-13114758_latest.zip", 164760899,
+                 "5fdcc763663eefb86a5b8879697aa6088b041e70",
+                 ("bin/sdkmanager", "bin/avdmanager", "source.properties"))
+          CLI_SHA256 = "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee"
+          # Google stable metadata: host emulator/platform-tools and AOSP default API 35.
           ENTRIES = (
               ("emulator", "emulator", "emulator", "37.3.10", "emulator-linux_x64-16970787.zip",
                350068887, "5f7314368fc6c05c937f6991bb4106214dc389e7", ("emulator", "source.properties")),
@@ -194,13 +204,16 @@ jobs:
           MAX_EXPANDED = 14 * 1024**3
           RESERVE = 3 * 1024**3
           MAX_VERIFY_SECONDS = 420
+          METADATA_LIMIT = 4 * 1024**2
           
           class Block(Exception):
               pass
           
           class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, *args, **kwargs):
-                  raise Block("SDK_ARCHIVE_FETCH")
+              def http_error_302(self, req, fp, code, message, headers):
+                  fp.close()
+                  raise Block("SDK_ORIGIN_REDIRECT")
+              http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
           
           def require(cond, reason):
               if not cond:
@@ -210,6 +223,86 @@ jobs:
               require(path.is_file() and not path.is_symlink() and path.stat().st_size <= limit, "SDK_REVISION")
               return path.read_bytes()
           
+          def revision(node):
+              require(node is not None, "SDK_METADATA_TUPLE")
+              require([child.tag for child in node] in (["major"], ["major", "minor"], ["major", "minor", "micro"]),
+                      "SDK_METADATA_TUPLE")
+              values = [child.text for child in node]
+              require(all(value is not None and re.fullmatch(r"[0-9]{1,5}", value) for value in values),
+                      "SDK_METADATA_TUPLE")
+              return tuple(int(value) for value in values) + (0,) * (3 - len(values))
+
+          def dependency_tuple(pkg):
+              containers = pkg.findall("dependencies")
+              require(len(containers) <= 1, "SDK_METADATA_TUPLE")
+              if not containers:
+                  return ()
+              result = []
+              for item in containers[0]:
+                  require(item.tag == "dependency" and set(item.attrib) == {"path"} and
+                          [child.tag for child in item] == ["min-revision"], "SDK_METADATA_TUPLE")
+                  result.append((item.get("path"), revision(item[0])))
+              return tuple(result)
+
+          def metadata_root(opener, path, namespace, kind):
+              url = SDK + path
+              request = urllib.request.Request(url, headers={"Accept-Encoding": "identity"})
+              try:
+                  with opener.open(request, timeout=20) as response:
+                      require(response.status == 200 and response.geturl() == url and
+                              response.headers.get_all("Content-Encoding", []) in ([], ["identity"]),
+                              "SDK_METADATA_FETCH")
+                      data = response.read(METADATA_LIMIT + 1)
+                  return parse_metadata(data, namespace, kind)
+              except (OSError, ValueError, UnicodeError, ET.ParseError):
+                  raise Block("SDK_METADATA_FETCH") from None
+
+          def parse_metadata(data, namespace, kind):
+              require(0 < len(data) <= METADATA_LIMIT, "SDK_METADATA_FETCH")
+              text = data.decode("utf-8-sig")
+              require(not re.search(r"<!\s*(DOCTYPE|ENTITY)\b", text, re.I), "SDK_METADATA_TUPLE")
+              root = ET.fromstring(text)
+              require(root.tag == "{" + namespace + "}" + kind, "SDK_METADATA_TUPLE")
+              licenses = [item for item in root.findall("license") if item.get("id") == LICENSE_ID]
+              require(len(licenses) == 1 and licenses[0].get("type") == "text" and not len(licenses[0]) and
+                      hashlib.sha256((licenses[0].text or "").encode("utf-8")).hexdigest() == META_LICENSE_SHA256,
+                      "SDK_METADATA_LICENSE_MISMATCH")
+              return root
+
+          def verify_metadata_package(root, entry):
+              _, name, _, version, archive_path, n, checksum, _ = entry
+              is_image = name.startswith("system-images;")
+              reviewed_deps = (("emulator", (29, 1, 11)),) if is_image else ()
+              matches = [p for p in root.findall("remotePackage") if p.get("path") == name and
+                         any(c.get("ref") == "channel-0" for c in p.findall("channelRef"))]
+              require(len(matches) == 1, "SDK_METADATA_TUPLE")
+              package = matches[0]
+              require([x.attrib for x in package.findall("channelRef")] == [{"ref": "channel-0"}] and
+                      [x.attrib for x in package.findall("uses-license")] == [{"ref": LICENSE_ID}],
+                      "SDK_METADATA_TUPLE")
+              version_parts = tuple(map(int, version.split(".")))
+              require(len(package.findall("revision")) == 1 and revision(package.find("revision")) ==
+                      version_parts + (0,) * (3 - len(version_parts)) and
+                      dependency_tuple(package) == reviewed_deps, "SDK_METADATA_TUPLE")
+              if is_image:
+                  metadata = package.find("type-details")
+                  require(metadata is not None and len(package.findall("type-details")) == 1 and
+                          (metadata.findtext("api-level"), metadata.findtext("tag/id"), metadata.findtext("abi")) ==
+                          ("35", "default", "x86_64") and metadata.find("vendor") is None
+                          and archive_path.startswith(IMAGE_ORIGIN), "SDK_METADATA_TUPLE")
+              host_os = None if is_image else "linux"
+              host_bits = "64" if name == "emulator" else None
+              hosts = [a for a in package.findall("archives/archive")
+                       if (a.findtext("host-os"), a.findtext("host-bits")) == (host_os, host_bits)]
+              require(len(hosts) == 1 and len(hosts[0].findall("complete")) == 1 and
+                      len(hosts[0].findall("host-os")) == int(host_os is not None) and
+                      len(hosts[0].findall("host-bits")) == int(host_bits is not None), "SDK_METADATA_TUPLE")
+              complete = hosts[0].find("complete")
+              require([x.tag for x in complete] == ["size", "checksum", "url"] and
+                      complete[1].attrib in ({}, {"type": "sha1"}) and
+                      (complete.findtext("size"), complete.findtext("checksum"), complete.findtext("url"))
+                      == (str(n), checksum, archive_path.rsplit("/", 1)[-1]), "SDK_METADATA_TUPLE")
+
           def sdk_meta(root, entry):
               relative, name, _, revision, _, _, _, _ = entry
               p = root / relative
@@ -221,7 +314,8 @@ jobs:
                   require(len(got) == 1, "SDK_REVISION")
                   return got[0]
               require(prop("Pkg.Revision") == revision, "SDK_REVISION")
-              packages = ET.fromstring(read_small(p / "package.xml")).findall("localPackage")
+              document = ET.fromstring(read_small(p / "package.xml"))
+              packages = document.findall("localPackage")
               require(len(packages) == 1 and packages[0].get("path") == name, "SDK_REVISION")
               version = packages[0].find("revision")
               require(version is not None, "SDK_REVISION")
@@ -229,6 +323,14 @@ jobs:
               actual = tuple(int(version.findtext(k, default="0")) for k in ("major","minor","micro"))
               require(actual == expected + (0,) * (3-len(expected)), "SDK_REVISION")
               require(version.find("preview") is None or version.findtext("preview") == "0", "SDK_REVISION")
+              if name == "emulator" or name.startswith("system-images;"):
+                  licenses = [lic for lic in document.findall("license") if lic.get("id") == LICENSE_ID]
+                  require([x.attrib for x in packages[0].findall("uses-license")] == [{"ref": LICENSE_ID}] and
+                          len(licenses) == 1 and
+                          hashlib.sha256((licenses[0].text or "").encode("utf-8")).hexdigest()
+                          == INSTALLED_LICENSE_SHA256, "SDK_METADATA_LICENSE_MISMATCH")
+                  expected_deps = (("emulator", (29, 1, 11)),) if name.startswith("system-images;") else ()
+                  require(dependency_tuple(packages[0]) == expected_deps, "SDK_METADATA_TUPLE")
               if name.startswith("system-images;"):
                   require((prop("AndroidVersion.ApiLevel"),prop("SystemImage.TagId"),prop("SystemImage.Abi")) ==
                           ("35","default","x86_64"), "SDK_REVISION")
@@ -238,8 +340,7 @@ jobs:
                           ("35", "default", "x86_64") and details.find("vendor") is None, "SDK_REVISION")
               return p
           
-          def fetch(opener, archive_path, target, n, checksum):
-              expected = SDK + archive_path
+          def fetch(opener, expected, target, n, checksum=None, sha256=None):
               require(shutil.disk_usage(target.parent).free >= n + RESERVE, "SDK_STORAGE")
               request = urllib.request.Request(expected, headers={"Accept-Encoding": "identity", "User-Agent": "DALVETER-SDK-provenance/1"})
               vendor, measured = hashlib.sha1(), hashlib.sha256()
@@ -266,7 +367,8 @@ jobs:
                   if isinstance(err, FileExistsError):
                       raise Block("SDK_ARCHIVE_LAYOUT") from None
                   raise Block("SDK_ARCHIVE_FETCH") from None
-              require(remaining == 0 and vendor.hexdigest() == checksum, "SDK_ARCHIVE_BYTES")
+              require(remaining == 0 and (checksum is None or vendor.hexdigest() == checksum)
+                      and (sha256 is None or measured.hexdigest() == sha256), "SDK_ARCHIVE_BYTES")
               return measured.hexdigest()
           
           def inventory(z, expected_root):
@@ -371,42 +473,136 @@ jobs:
               except OSError:
                   raise Block("SDK_ARCHIVE_INSTALLED_MISMATCH") from None
           
-          def main():
-              root=Path(sys.argv[1]).resolve(strict=True)
-              scratch=Path(sys.argv[2]).resolve(strict=True)
-              targets=[sdk_meta(root,e) for e in ENTRIES]
-              opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
-              digests=[]
-              for e,target in zip(ENTRIES,targets):
-                  _,_,prefix,_,url,n,sha1,required=e
-                  with tempfile.TemporaryDirectory(prefix="archive-",dir=scratch) as dest:
-                      tmp=Path(dest)/"vendor.zip"
-                      digest=fetch(opener,url,tmp,n,sha1)
-                      compare(tmp,target,prefix,required)
-                  digests.append(digest)
+          def extract_jdk(archive, tooling):
+              with tarfile.open(archive, "r:gz") as src:
+                  members, seen, links = [], set(), set()
+                  size = 0
+                  for item in src:
+                      parts = item.name.split("/")
+                      require(0 < len(parts) <= 64 and len(item.name) <= 1024 and parts[0] == JDK_DIR and
+                              all(part not in ("", ".", "..") and "\\" not in part for part in parts) and
+                              item.name not in seen and len(seen) < 4000, "SDK_JDK_LAYOUT")
+                      seen.add(item.name)
+                      require(item.isdir() or item.isreg() or item.issym(), "SDK_JDK_LAYOUT")
+                      size += item.size
+                      require(0 <= item.size and size <= 500 * 1024**2, "SDK_JDK_LAYOUT")
+                      if item.issym():
+                          resolved = posixpath.normpath(posixpath.join(posixpath.dirname(item.name), item.linkname))
+                          require(resolved.startswith(JDK_DIR + "/"), "SDK_JDK_LAYOUT")
+                          links.add(item.name)
+                      members.append(item)
+                  require(all(not any(posixpath.join(*item.name.split("/")[:i]) in links
+                                      for i in range(1, len(item.name.split("/")))) for item in members),
+                          "SDK_JDK_LAYOUT")
+                  require({JDK_DIR + "/" + rel for rel in ("release", "bin/java", "bin/javac")} <= seen,
+                          "SDK_JDK_LAYOUT")
+                  src.extractall(tooling, members=members, filter="data")
+              home = tooling / JDK_DIR
+              properties = read_small(home / "release").decode("utf-8").splitlines()
+              for key, value in (("JAVA_VERSION", "17.0.21.1"), ("JAVA_RUNTIME_VERSION", "17.0.21.1+2-LTS"),
+                                 ("IMPLEMENTOR", "Azul Systems, Inc."), ("OS_ARCH", "x86_64"), ("OS_NAME", "Linux")):
+                  require([line for line in properties if line.startswith(key + "=")] == [f'{key}="{value}"'],
+                          "SDK_JDK_REVISION")
+              for relative in ("bin/java", "bin/javac"):
+                  path = home / relative
+                  require(path.is_file() and not path.is_symlink() and os.access(path, os.X_OK), "SDK_JDK_REVISION")
+
+          def extract_cli(archive, tooling):
+              with zipfile.ZipFile(archive) as src:
+                  _dirs, files = inventory(src, CLI[2])
+                  require(set(CLI[-1]) <= files.keys(), "SDK_CLI_LAYOUT")
+                  src.extractall(tooling)
+                  top = tooling / CLI[2]
+                  for name in files:
+                      if name.startswith("bin/"):
+                          (top / name).chmod(0o755)
+                  lines = read_small(top / "source.properties").decode("utf-8").splitlines()
+                  require([line for line in lines if line.startswith("Pkg.Revision=")] == ["Pkg.Revision=19.0"],
+                          "SDK_CLI_REVISION")
+
+          def verified_archive_paths(scratch):
+              return [scratch / f"archive-{idx}.zip" for idx in range(len(ENTRIES))]
+
+          def prepare(root, scratch, tooling):
+              opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+              site = metadata_root(opener, "repository2-1.xml",
+                                   "http://schemas.android.com/sdk/android/repo/repository2/01", "sdk-repository")
+              aosp = metadata_root(opener, IMAGE_ORIGIN + "sys-img2-4.xml",
+                                   "http://schemas.android.com/sdk/android/repo/sys-img2/04", "sdk-sys-img")
+              for entry in (CLI, *ENTRIES):
+                  verify_metadata_package(aosp if entry[1].startswith("system-images;") else site, entry)
+              license_file = root / "licenses" / LICENSE_ID
+              require(hashlib.sha256(read_small(license_file, 4096)).hexdigest() ==
+                      "c43fa37686457c3f18caa3607945f4ec52a9d1beaaad8117e50dc4e863270c85",
+                      "SDK_METADATA_LICENSE_MISMATCH")
+              cli = scratch / "commandline.zip"
+              jdk = scratch / "jdk.tar.gz"
+              fetch(opener, SDK + CLI[4], cli, CLI[5], CLI[6], CLI_SHA256)
+              fetch(opener, JDK_URL, jdk, JDK_BYTES, sha256=JDK_SHA256)
+              digests = []
+              for item, archive in zip(ENTRIES, verified_archive_paths(scratch), strict=True):
+                  _, _, prefix, _, path, n, checksum, required = item
+                  digests.append(fetch(opener, SDK + path, archive, n, checksum))
+                  with zipfile.ZipFile(archive) as upstream:
+                      _dirs, files = inventory(upstream, prefix)
+                      require(set(required) <= files.keys(), "SDK_ARCHIVE_LAYOUT")
+              extract_jdk(jdk, tooling)
+              extract_cli(cli, tooling)
               return " ".join(digests)
-          
+
+          def main():
+              mode, sdk, stage, tools = sys.argv[1:]
+              root, scratch, tooling = (Path(arg).resolve(strict=True) for arg in (sdk, stage, tools))
+              require(all(path.is_dir() for path in (root, scratch, tooling)), "SDK_ARCHIVE_LAYOUT")
+              if mode == "prepare":
+                  return prepare(root, scratch, tooling)
+              require(mode == "compare", "SDK_ARCHIVE_LAYOUT")
+              for entry, archive in zip(ENTRIES, verified_archive_paths(scratch), strict=True):
+                  target = sdk_meta(root, entry)
+                  compare(archive, target, entry[2], entry[-1])
+              return "SDK_ARCHIVE_INSTALLED_MATCH"
+
           if __name__=="__main__":
               try:
                   print(main())
               except Block as e:
                   print(e)
                   sys.exit(2)
-              except (OSError,ValueError,ET.ParseError,UnicodeError,IndexError):
+              except (OSError,ValueError,ET.ParseError,UnicodeError,IndexError,zipfile.BadZipFile,tarfile.TarError):
                   print("SDK_REVISION")
                   sys.exit(2)
           PYVERIFY
-          rc=0
-          python3 -I "$w/verify-sdk.py" "$sdk" "$w/stage" >"$w/private/verify.out" 2>"$w/private/verify.err" || rc=$?
-          if (( rc != 0 )); then
-            failure=$(cat "$w/private/verify.out")
-            case "$failure" in SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION) block "$failure" ;; *) block EVIDENCE_UNAVAILABLE ;; esac
-          fi
-          read -r emu pt img extra <"$w/private/verify.out"
+          verify_sdk() {
+            local mode=$1 rc=0 failure
+            /usr/bin/python3 -I "$w/verify-sdk.py" "$mode" "$sdk" "$w/stage" "$w/toolchain" >"$w/private/$mode.out" 2>"$w/private/$mode.err" || rc=$?
+            if (( rc != 0 )); then
+              failure=$(cat "$w/private/$mode.out")
+              case "$failure" in SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION) block "$failure" ;; *) block EVIDENCE_UNAVAILABLE ;; esac
+            fi
+          }
+          # No SDK install command or new license approval before exact stable metadata,
+          # existing-file receipt and all five official archive pins have been checked.
+          verify_sdk prepare
+          read -r emu pt img extra <"$w/private/prepare.out"
           [[ -z "$extra" && "$emu" =~ ^[0-9a-f]{64}$ && "$pt" =~ ^[0-9a-f]{64}$ && "$img" =~ ^[0-9a-f]{64}$ ]] || block EVIDENCE_UNAVAILABLE
-          [[ "$(wc -l < "$w/private/verify.out")" -eq 1 ]] || block EVIDENCE_UNAVAILABLE
+          [[ "$(wc -l < "$w/private/prepare.out")" -eq 1 ]] || block EVIDENCE_UNAVAILABLE
+          isolated=(env -i HOME="$w/private" ANDROID_USER_HOME="$w/private/.android" TMPDIR="$w/private/tmp"
+                    JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$w/private/tmp" JAVA_HOME="$java" ANDROID_HOME="$sdk"
+                    ANDROID_SDK_ROOT="$sdk" PATH="$java/bin:/usr/bin:/bin" LC_ALL=C.UTF-8)
+          "${isolated[@]}" "$java/bin/java" -version >"$w/private/java.log" 2>&1 || block SDK_JDK_REVISION
+          grep -Eq '^openjdk version "17\.0\.21\.1" [0-9]{4}-[0-9]{2}-[0-9]{2} LTS$' "$w/private/java.log" || block SDK_JDK_REVISION
+          "${isolated[@]}" "$tools/sdkmanager" --sdk_root="$sdk" --version </dev/null >"$w/private/cli-version.out" 2>"$w/private/cli-version.err" || block SDK_CLI_REVISION
+          [[ "$(cat "$w/private/cli-version.out")" == 19.0 ]] || block SDK_CLI_REVISION
+          # Stable channel may still drift between checks. Compare every installed input
+          # against the retained prevalidated archives, and reject any receipt change.
+          "${isolated[@]}" "$tools/sdkmanager" --sdk_root="$sdk" --channel=0 --install 'emulator' 'platform-tools' 'system-images;android-35;default;x86_64' </dev/null >"$w/private/install.log" 2>&1 || block SDK_STABLE_INSTALL
+          [[ -f "$sdk/licenses/android-sdk-license" && ! -L "$sdk/licenses/android-sdk-license" ]] || block SDK_METADATA_LICENSE_MISMATCH
+          printf '%s  %s\n' 'c43fa37686457c3f18caa3607945f4ec52a9d1beaaad8117e50dc4e863270c85' "$sdk/licenses/android-sdk-license" |
+            sha256sum --check --status || block SDK_METADATA_LICENSE_MISMATCH
+          verify_sdk compare
+          [[ "$(cat "$w/private/compare.out")" == SDK_ARCHIVE_INSTALLED_MATCH ]] || block EVIDENCE_UNAVAILABLE
           printf '%s %s %s\n' "$emu" "$pt" "$img" >"$w/archive-verified"
-          
+
           # The guest UID cannot replace any directory or file we just compared.
           sudo -n -u dvprov35 /usr/bin/python3 -I - "$sdk" >"$w/private/immutable.log" 2>&1 <<'PYIMMUTABLE' || block SDK_RUNTIME_WRITABLE
           import os,re,stat,sys
@@ -511,9 +707,10 @@ jobs:
           print(hashlib.sha256(a).hexdigest())
           PYFP
           GUEST
-          p="$JAVA_HOME_17_X64/bin:/usr/bin:/bin"
+          java="$w/toolchain/zulu17.70.201-ca-jdk17.0.21.1-linux_x64"
+          p="$java/bin:/usr/bin:/bin"
           rc=0
-          sudo -n unshare --net --pid --fork --kill-child=KILL -- sh -ec '/usr/sbin/ip link set lo up; exec "$@"' sh /usr/bin/setpriv --reuid=dvprov35 --regid=dvprov35 --init-groups --no-new-privs /usr/bin/env -i HOME=/home/dvprov35 PATH="$p" JAVA_HOME="$JAVA_HOME_17_X64" ANDROID_HOME="$w/sdk" ANDROID_SDK_ROOT="$w/sdk" DV_AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" LC_ALL=C.UTF-8 /bin/bash "$w/guest.sh" >"$w/private/guest.out" 2>"$w/private/guest.err" || rc=$?
+          sudo -n unshare --net --pid --fork --kill-child=KILL -- sh -ec '/usr/sbin/ip link set lo up; exec "$@"' sh /usr/bin/setpriv --reuid=dvprov35 --regid=dvprov35 --init-groups --no-new-privs /usr/bin/env -i HOME=/home/dvprov35 PATH="$p" JAVA_HOME="$java" ANDROID_HOME="$w/sdk" ANDROID_SDK_ROOT="$w/sdk" DV_AVDMANAGER="$w/toolchain/cmdline-tools/bin/avdmanager" LC_ALL=C.UTF-8 /bin/bash "$w/guest.sh" >"$w/private/guest.out" 2>"$w/private/guest.err" || rc=$?
           observation=$(cat "$w/private/guest.out")
           if (( rc != 0 )); then
             case "$observation" in AVD_ISOLATION|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE) echo "$observation" >"$w/guest-block" ;; *) echo EVIDENCE_UNAVAILABLE >"$w/guest-block" ;; esac
@@ -546,7 +743,7 @@ jobs:
           if [[ -n "${loc:-}" && -f "$w/$loc" && ! -L "$w/$loc" ]]; then
             candidate=$(cat "$w/$loc")
             case "$candidate" in
-              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_STABLE_INSTALL|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
+              SDK_TOOLCHAIN|HOST_ARCH|KVM_UNAVAILABLE|KVM_ACCESS|KVM_NOT_USABLE|GPU_MODE_UNAVAILABLE|SDK_RUNTIME_WRITABLE|SDK_LICENSE_NOT_AVAILABLE|SDK_LICENSE_SOURCE_MISSING|SDK_LICENSE_SOURCE_UNSAFE|SDK_LICENSE_APPROVED_RECORD_MISSING|SDK_LICENSE_COPY_FAILED|SDK_STABLE_INSTALL|SDK_ORIGIN_REDIRECT|SDK_METADATA_FETCH|SDK_METADATA_TUPLE|SDK_METADATA_LICENSE_MISMATCH|SDK_CLI_LAYOUT|SDK_CLI_REVISION|SDK_JDK_LAYOUT|SDK_JDK_REVISION|SDK_ARCHIVE_FETCH|SDK_ARCHIVE_BYTES|SDK_ARCHIVE_LAYOUT|SDK_ARCHIVE_INSTALLED_MISMATCH|SDK_ARCHIVE_VERIFY_TIMEOUT|SDK_STORAGE|SDK_REVISION|AVD_ISOLATION|AVD_BOOT_OR_IDENTITY|OFFLINE_UNVERIFIED|GUEST_FINGERPRINT_UNAVAILABLE|EVIDENCE_UNAVAILABLE) reason=$candidate ;;
             esac
           fi
           verified=NOT_ESTABLISHED
@@ -572,7 +769,7 @@ jobs:
             exit 2
           fi
           if [[ "$reason" == NONE ]]; then
-            printf 'archive_status=VERIFIED provenance=OBSERVED_ONLY emulator=37.3.10 platform_tools=37.0.3 image_api=35 image_tag=default image_abi=x86_64 image_revision=2 emulator_sha256=%s platform_tools_sha256=%s image_sha256=%s guest_fingerprint_sha256=%s target_app_sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 android_acceptance=NOT_RUN\n' "$emu" "$pt" "$img" "$fingerprint"
+            printf 'archive_status=VERIFIED provenance=OBSERVED_ONLY cli=19.0 jdk=17.0.21.1 emulator=37.3.10 platform_tools=37.0.3 image_api=35 image_tag=default image_abi=x86_64 image_revision=2 emulator_sha256=%s platform_tools_sha256=%s image_sha256=%s guest_fingerprint_sha256=%s target_app_sha=050aa60761b6c4a0dd88ee9d63c34451b50f6c02 android_acceptance=NOT_RUN\n' "$emu" "$pt" "$img" "$fingerprint"
           else
             printf 'archive_status=%s provenance=BLOCKED code=%s\n' "$verified" "$reason"
             exit 2
