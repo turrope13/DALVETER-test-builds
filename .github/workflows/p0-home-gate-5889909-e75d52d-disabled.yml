@@ -1,0 +1,51 @@
+# Draft only: activation requires a different, separately reviewed commit.
+name: DALVETER exact Home card expected red and green
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: dalveter-home-gate-5889909-e75d52d-disabled
+  cancel-in-progress: false
+jobs:
+  verify_home_gate:
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        leg: [baseline, candidate]
+    steps:
+      - name: Fetch and verify the fixed Home controller and run one isolated leg
+        shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
+          HOME_GATE_LEG: ${{ matrix.leg }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && ( "$HOME_GATE_LEG" == baseline || "$HOME_GATE_LEG" == candidate ) ]]
+          w=$(mktemp -d /tmp/dalveter-home-gate.XXXXXXXX)
+          chmod 755 "$w"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" \
+            -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/controller-fetch.log" 2>&1
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          for script in run_home_gate.sh verify_home_gate.py home_gate.init.gradle lint_warm_bridge.py; do
+            git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
+          done
+          cd "$w"
+          sha256sum --check --status <<'PINNED'
+          d51f4e788f2eab82f59d108c37297a1fe82f071d76e9e4a58cbeacfd1d5db364  run_home_gate.sh
+          73f031d3e64b11329172b98976c0137a29046121c61d400d982975eff63d2b88  verify_home_gate.py
+          0944b851cc53a0fc7f13ac6fa42f8e56ce04620913803ed58909970fde11ff0d  home_gate.init.gradle
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          PINNED
+          chmod 644 home_gate.init.gradle lint_warm_bridge.py
+          # Never forward workflow tokens, credential helpers, signing or remote cache variables.
+          env -i PATH=/usr/bin:/usr/sbin:/bin "JAVA_HOME_17_X64=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" /bin/bash "$w/run_home_gate.sh" "$HOME_GATE_LEG"
