@@ -1,18 +1,15 @@
-"""Read the runner's existing private warm log; print only fixed disposition codes."""
+"""Sanitize the private prerequisite run. A warm receipt is never an offline Lint result."""
 import json
 import re
 import sys
 from pathlib import Path
 
-STAGES=tuple(b"BEGIN ARGV_OK LAUNCH NETNS_OK FRONT_OK GRADLE_ATTEMPT SETTINGS_BEGIN SETTINGS_OK GRAPH_BEGIN GRAPH_OK INPUTS_OK GRADLE_ZERO SEAL_OK".split())
+STAGES=tuple(b"BEGIN ARGV_OK LAUNCH NETNS_OK FRONT_OK GRADLE_ATTEMPT SETTINGS_BEGIN SETTINGS_OK GRAPH_BEGIN GRAPH_OK PRODUCERS_OK INPUTS_OK GRADLE_ZERO SEAL_OK".split())
 PREFIX=b"DV_WARM_STAGE_"
-INPUT_PREFIX=b"DV_WARM_INPUT_FAILURE"
-INPUT_FAILURE=re.compile(
-    rb"DV_WARM_INPUT_FAILURE ([1-9][0-9]{0,2}) (ANALYZE|REPORT|FINAL|PREREQUISITE) "
-    rb"(PROVIDER_ORDER|DNS|TLS|CONNECT_OR_TIMEOUT|LOCAL_ACCESS|RESOLUTION|UNCLASSIFIED)")
-TASKS=(b":app:lintAnalyzeDebug",b":app:lintReportDebug",b":app:lintDebug")
-DRY_ROW=re.compile(rb"(:[A-Za-z0-9_:.-]{1,240}) SKIPPED")
-DENIED=re.compile(rb"(?i)(assemble.*|package(?:Debug|Release)(?:AndroidTest)?|bundle(?:Debug|Release)|sign(?:Debug|Release)Bundle|test.*|connected.*|install.*)")
+PREP=b":app:dalveterPrepareLintDebug"
+ROW=re.compile(rb"> Task (:[A-Za-z0-9_:.-]{1,240})(?: (UP-TO-DATE|NO-SOURCE|SKIPPED|FROM-CACHE|FAILED))?")
+DRY=re.compile(rb":[A-Za-z0-9_:.-]+ SKIPPED")
+DENIED=re.compile(rb"(?i)(lint.*|assemble.*|package(?:Debug|Release)(?:AndroidTest)?|bundle(?:Debug|Release)|sign(?:Debug|Release)Bundle|test.*|connected.*|install.*)")
 FAMILIES={
     "PROVIDER_ORDER": (b"query the mapped value",b"before task",b"has completed"),
     "HTTP_CONNECT": (b"unable to tunnel through proxy",),
@@ -24,20 +21,20 @@ FAMILIES={
 LIMIT=64*1024*1024
 LINE=1024*1024
 
+
 def classify(stream,code):
     marks=[]
-    dry=[]
     hints=set()
     total=0
-    input_failure=None
+    prep=0
+    producer_rows=set()
 
     def summary(reason):
-        return {"state":"READY" if reason=="EXACT_DRY_RUN_READY" else "BLOCKED",
+        return {"state":"READY" if reason=="EXACT_PREREQUISITES_READY" else "BLOCKED",
                 "last_proven":marks[-1].decode("ascii") if marks else "NONE",
                 "reason":reason,
                 "exit_class":str(code) if code in (0,1,2,124,137) else "OTHER",
-                "hints": sorted(hints) if code != 0 else [],
-                "input_failure": input_failure if reason=="WARM_EXIT_NONZERO" else None}
+                "hints": sorted(hints) if code != 0 else []}
 
     while line:=stream.readline(LINE+1):
         total+=len(line)
@@ -46,23 +43,26 @@ def classify(stream,code):
         line=line.rstrip(b"\r\n")
         if line.startswith(PREFIX):
             item=line[len(PREFIX):]
-            if input_failure is not None or len(marks)>=len(STAGES) or item!=STAGES[len(marks)]:
+            if len(marks)>=len(STAGES) or item!=STAGES[len(marks)]:
                 return summary("UNEXPECTED_WARM_TRACE")
             marks.append(item)
-        elif line.startswith(INPUT_PREFIX):
-            match=INPUT_FAILURE.fullmatch(line)
-            if (code==0 or not marks or marks[-1]!=b"GRAPH_OK" or
-                input_failure is not None or match is None or int(match[1])>512):
-                return summary("UNEXPECTED_INPUT_FAILURE")
-            input_failure={"ordinal":int(match[1]), "bucket":match[2].decode("ascii"),
-                           "family":match[3].decode("ascii")}
-        elif row:=DRY_ROW.fullmatch(line):
-            p=row[1]
-            if (not marks or marks[-1]!=b"INPUTS_OK" or len(dry)>=512 or p in dry):
-                return summary("UNEXPECTED_DRY_RUN_ROWS")
-            if not p.startswith(b":app:") or DENIED.fullmatch(p.rsplit(b":",1)[1]):
-                return summary("FORBIDDEN_DRY_RUN_TASK")
-            dry.append(p)
+        elif line.startswith((b"DV_WARM_",b"DV_LINT_")) or DRY.fullmatch(line):
+            return summary("UNEXPECTED_WARM_TRACE")
+        elif line.startswith(b"> Task "):
+            hit=ROW.fullmatch(line)
+            if hit is None or b"GRAPH_OK" not in marks or b"GRADLE_ZERO" in marks:
+                return summary("UNEXPECTED_TASK_ROW")
+            path, status=hit.groups()
+            if not path.startswith(b":app:") or DENIED.fullmatch(path.rsplit(b":",1)[1]):
+                return summary("FORBIDDEN_WARM_TASK")
+            if path==PREP:
+                if status is not None or prep:
+                    return summary("PREPARATION_DID_NOT_EXECUTE")
+                prep+=1
+            elif status is None:
+                producer_rows.add(path)
+                if len(producer_rows)>511:
+                    return summary("UNEXPECTED_TASK_ROW")
         elif code != 0:
             lowered=line.lower()
             for label,tokens in FAMILIES.items():
@@ -72,10 +72,9 @@ def classify(stream,code):
         return summary("WARM_EXIT_NONZERO")
     if marks!=list(STAGES):
         return summary("INCOMPLETE_WARM_TRACE")
-    if tuple(x for x in dry if x in TASKS)!=TASKS:
-        return summary("MISSING_OR_WRONG_DRY_RUN_TASKS")
-    return summary("EXACT_DRY_RUN_READY")
-
+    if not producer_rows or prep!=1:
+        return summary("MISSING_EXECUTED_TASK_ROWS")
+    return summary("EXACT_PREREQUISITES_READY")
 if __name__=="__main__":
     try:
         log=Path(sys.argv[1])
@@ -85,6 +84,6 @@ if __name__=="__main__":
         with log.open("rb") as f:
             result=classify(f,code)
     except (OSError,ValueError,IndexError):
-        result={"state":"BLOCKED","last_proven":"NONE","reason":"TRACE_UNAVAILABLE","hints":[],"input_failure":None}
+        result={"state":"BLOCKED","last_proven":"NONE","reason":"TRACE_UNAVAILABLE","hints":[]}
     print(json.dumps(result,sort_keys=True,separators=(",",":")))
     raise SystemExit(0 if result["state"]=="READY" else 2)

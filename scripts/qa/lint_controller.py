@@ -7,8 +7,8 @@ BASE = ("--no-daemon", "--no-build-cache", "--no-configuration-cache",
         "--no-parallel", "--max-workers=1", "--console=plain",
         "-Pkotlin.compiler.execution.strategy=in-process", "-PdalveterNativeAi=false",
         "-Pandroid.builder.sdkDownload=false", "-I", "gradle/verify-no-packaging.init.gradle",
-        "-I", "../lint-graph.init.gradle", ":app:lintDebug")
-EXACT = {"warm": BASE+("--dry-run",), "runtime": ("--offline",)+BASE}
+        "-I", "../lint-graph.init.gradle")
+EXACT = {"warm": BASE+(":app:dalveterPrepareLintDebug",), "runtime": ("--offline",)+BASE+(":app:lintDebug",)}
 
 class Stop(ValueError):
     pass

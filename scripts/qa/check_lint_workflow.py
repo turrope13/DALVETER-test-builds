@@ -7,7 +7,7 @@ import subprocess
 import sys
 import yaml
 
-BRANCH="p0-lint-exact-05c03303-20261221-f-input-trace"
+BRANCH="p0-lint-exact-05c03303-20261221-g-prereqs"
 EXPECTED=("prepare","inputs","network","graph","prelint","runtime","post","verify")
 PINS=("lint_controller.py","lint-graph.init.gradle","verify_lint_receipt.py","lint_warm_bridge.py","lint_warm_trace.py")
 
@@ -47,11 +47,11 @@ def validate(text,files):
     assert not any(term in text for term in ('GITHUB_TOKEN','upload-artifact','actions/cache','testDebugUnitTest','workflow_dispatch'))
     assert run['network'].count('"$root/gradle-8.9/bin/gradle"')==2
     assert 'unshare --net --pid' in run['network']
-    assert 'args+=(--dry-run)' in run['network'] and 'args=(--offline "${args[@]}")' in run['network']
+    assert 'args+=(:app:dalveterPrepareLintDebug)' in run['network'] and 'args=(--offline "${args[@]}" :app:lintDebug)' in run['network']
 
     assert '/lint_warm_bridge.py" launch' in run['network']
     assert run['network'].count('__DV_PORT__')==2
-    assert '__DV_PORT__' not in run['network'].split('args=(--offline "${args[@]}")')[-1]
+    assert '__DV_PORT__' not in run['network'].split('args=(--offline "${args[@]}" :app:lintDebug)')[-1]
     assert 'iptables' not in text and 'ip6tables' not in text
     bridge=files['lint_warm_bridge.py']
     assert all(term in bridge for term in ('socket.SOCK_SEQPACKET','socket.send_fds','LINT_WARM_CHANNEL_RETIRED',
@@ -70,7 +70,16 @@ def validate(text,files):
     assert steps[3]['timeout-minutes']=='19'
     assert 'lint.runtime.log' in run['runtime']
     assert 'DV_WARM_STAGE_GRAPH_OK' in files['lint-graph.init.gradle']
-    assert 'DV_WARM_STAGE_INPUTS_OK' in files['lint-graph.init.gradle']
+    graph=files['lint-graph.init.gradle']
+    assert 'DV_WARM_STAGE_INPUTS_OK' in graph
+    assert 'DV_WARM_STAGE_PRODUCERS_OK' in graph
+    assert 't.taskDependencies.getDependencies(t)' in graph
+    assert 'paths.toSet() != ((plan.producers.collect { it.path } + [warm]) as Set)' in graph
+    assert 'paths.any { it in withheld }' in graph
+    assert graph.count('inputs.files.files')==1
+    assert graph.index('t.doLast {') < graph.index('DV_WARM_STAGE_PRODUCERS_OK') < graph.index('a.inputs.files.files') < graph.index('gradle.taskGraph.whenReady')
+    assert all(v not in graph for v in ('onlyIf', 'enabled = false', 'catch (Exception failure)'))
+    assert '--dry-run' not in run['network']
     assert 'lint.exit' in run['runtime'] and 'verify_lint_receipt.py" arm' in run['runtime']
     assert 'integrity" after' in run['post'] and 'pkill' in run['post']
     assert 'lint_controller.py" attest' in run['verify'] and 'verify_lint_receipt.py" verify' in run['verify']
@@ -79,8 +88,8 @@ def validate(text,files):
     exec(compile(files[PINS[0]],PINS[0],'exec'),ctl)
     root=re.search(r'^args=\((.*)\)$',run['network'],re.M)
     args=tuple(shlex.split(root[1]))
-    assert ctl['EXACT']['warm']==args+('--dry-run',)
-    assert ctl['EXACT']['runtime']==('--offline',)+args
+    assert ctl['EXACT']['warm']==args+(':app:dalveterPrepareLintDebug',)
+    assert ctl['EXACT']['runtime']==('--offline',)+args+(':app:lintDebug',)
     print("BASH_YAML_AND_LOCKS_PASS steps=%d nested_shell=%d inline_python=%d" % (len(steps),scripts,inlines))
 
 if __name__=="__main__":

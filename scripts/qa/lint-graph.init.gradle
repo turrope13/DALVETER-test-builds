@@ -7,31 +7,67 @@ def lint = ':app:lintDebug'
 def analyze = ':app:lintAnalyzeDebug'
 def report = ':app:lintReportDebug'
 
-// Report only fixed families for this diagnostic. Never emit exception content,
-// exception class names, stack frames, task/project paths, or input file names.
-def warmInputFailureFamily = { Throwable failure ->
-    def fallback = 'UNCLASSIFIED'
-    Throwable item = failure
-    for (int depth = 0; depth < 8 && item != null; depth++) {
-        String kind = item.getClass().getName()
-        if (kind == 'org.gradle.api.InvalidUserCodeException' &&
-            item.getStackTrace().take(32).any { frame ->
-                frame.className == 'org.gradle.api.internal.provider.TransformBackedProvider' &&
-                frame.methodName == 'beforeRead'
-            }) return 'PROVIDER_ORDER'
-        if (item instanceof java.net.UnknownHostException) return 'DNS'
-        if (item instanceof javax.net.ssl.SSLException) return 'TLS'
-        if (item instanceof java.net.ConnectException ||
-            item instanceof java.net.SocketTimeoutException) return 'CONNECT_OR_TIMEOUT'
-        if (item instanceof java.nio.file.AccessDeniedException) return 'LOCAL_ACCESS'
-        if (item instanceof org.gradle.api.artifacts.ResolveException ||
-            kind in ['org.gradle.internal.resolve.ModuleVersionResolveException',
-                     'org.gradle.internal.resolve.ArtifactResolveException']) {
-            fallback = 'RESOLUTION'
-        }
-        item = item.getCause()
+def warm = ':app:dalveterPrepareLintDebug'
+def analyzerPaths = [analyze, ':app:lintAnalyzeDebugAndroidTest', ':app:lintAnalyzeDebugUnitTest'] as Set
+def withheld = analyzerPaths + [report, lint]
+def safe = { t ->
+    t.project.path == ':app' && !(t instanceof Test) &&
+    !(t.name ==~ /(?i)(lintFix.*|lintVital.*|updateLintBaseline.*|connected.*|install.*|test.*|assemble.*|package(debug|release)(androidtest)?|bundle(debug|release)|sign(debug|release)bundle)/) &&
+    (!t.name.toLowerCase(java.util.Locale.ROOT).startsWith('lint') || t.path in withheld)
+}
+
+// Traverse TaskDependency edges (explicit and implicit), never input values.
+// The online target depends on genuine producers in AGP's exact lintDebug DAG.
+// A new finalizer, outside-project task or edge crossing the withheld frontier
+// is not silently allowed: actual scheduled membership must match the plan.
+def plan
+def lintPlan = { app ->
+    def seen = new LinkedHashSet()
+    def todo = new ArrayDeque()
+    todo.add(app.tasks.getByName('lintDebug'))
+    while (!todo.isEmpty()) {
+        def t = todo.removeFirst()
+        if (!seen.add(t)) continue
+        if (!safe(t) || seen.size() > 511) throw new GradleException('DALVETER target closure rejected')
+        todo.addAll(t.taskDependencies.getDependencies(t))
     }
-    fallback
+    if (!seen.collect { it.path }.containsAll([lint, analyze, report])) {
+        throw new GradleException('DALVETER expected analysis/report/final not found')
+    }
+    def producers = seen.findAll { !(it.path in withheld) } as Set
+    def analyses = seen.findAll { it.path in analyzerPaths }
+    if (producers.isEmpty() || (producers + analyses).any { t ->
+        !producers.containsAll(t.taskDependencies.getDependencies(t))
+    }) throw new GradleException('DALVETER warm dependency frontier rejected')
+    [producers:producers, analyses:analyses]
+}
+
+if (mode == 'warm') {
+    gradle.projectsEvaluated {
+        def app = gradle.rootProject.project(':app')
+        // No changes to AGP's tasks: in particular, no disabled tasks, no
+        // exclusions, no fake output files, no catch-and-continue shortcut.
+        app.tasks.register('dalveterPrepareLintDebug') { t ->
+            t.dependsOn {
+                if (plan == null) plan = lintPlan(app)
+                plan.producers
+            }
+            t.doLast {
+                if (plan == null || !plan.producers.every { it.state.executed && it.state.failure == null } ||
+                    !plan.producers.any { it.state.didWork && !it.state.skipped }) {
+                    throw new GradleException('DALVETER prerequisite completion not proven')
+                }
+                println('DV_WARM_STAGE_PRODUCERS_OK')
+                // Only analysis inputs are warmed after every upstream producer
+                // has completed. Report/final inputs refer to deliberately unrun
+                // analysis outputs; never realize them during preparation.
+                plan.analyses.each { a ->
+                    if (a.inputs.files.files.isEmpty()) throw new GradleException('DALVETER analysis inputs empty')
+                }
+                println('DV_WARM_STAGE_INPUTS_OK')
+            }
+        }
+    }
 }
 
 gradle.settingsEvaluated { settings ->
@@ -51,41 +87,22 @@ gradle.settingsEvaluated { settings ->
     if (mode == 'warm') println('DV_WARM_STAGE_SETTINGS_OK')
 }
 gradle.taskGraph.whenReady { graph ->
-    if (mode == 'warm') println('DV_WARM_STAGE_GRAPH_BEGIN')
     def p = gradle.startParameter
     def tasks = graph.allTasks
     def paths = tasks*.path
-    if (p.taskNames != [lint] || p.excludedTaskNames || p.continueOnFailure ||
-        !(paths.containsAll([lint, analyze, report])) ||
-        tasks.any { t ->
-            t.project.path != ':app' || t instanceof Test ||
-            t.name ==~ /(?i)(lintFix.*|lintVital.*|updateLintBaseline.*|connected.*|install.*|test.*|assemble.*)/
-        }) {
-        throw new GradleException('DALVETER Lint graph rejected')
-    }
+    if (p.excludedTaskNames || p.continueOnFailure || p.dryRun || tasks.size() > 512 ||
+        tasks.any { !safe(it) }) throw new GradleException('DALVETER scheduled Lint graph rejected')
     if (mode == 'warm') {
-        if (!p.dryRun || p.offline || tasks.size() > 512) throw new GradleException('DALVETER warm mode rejected')
-        println('DV_WARM_STAGE_GRAPH_OK')
-        // Materializing an input can query a producer-backed Provider. This
-        // diagnostic preserves the exact query and the original failure.
-        tasks.eachWithIndex { t, i ->
-            try {
-                t.inputs.files.files
-            } catch (Exception failure) {
-                try {
-                    def bucket = t.path == analyze ? 'ANALYZE' : t.path == report ? 'REPORT' :
-                                 t.path == lint ? 'FINAL' : 'PREREQUISITE'
-                    def family = warmInputFailureFamily(failure)
-                    println("DV_WARM_INPUT_FAILURE ${i + 1} ${bucket} ${family}")
-                } catch (Exception ignored) {
-                    // A diagnostic failure must not replace the build failure.
-                }
-                throw failure
-            }
+        println('DV_WARM_STAGE_GRAPH_BEGIN')
+        if (p.offline || p.taskNames != [warm] || plan == null ||
+            paths.toSet() != ((plan.producers.collect { it.path } + [warm]) as Set) ||
+            paths.any { it in withheld } || paths.last() != warm) {
+            throw new GradleException('DALVETER warm graph rejected')
         }
-        println('DV_WARM_STAGE_INPUTS_OK')
-    } else if (p.dryRun || !p.offline) {
-        throw new GradleException('DALVETER offline mode rejected')
+        println('DV_WARM_STAGE_GRAPH_OK')
+    } else if (!p.offline || p.taskNames != [lint] || !(paths.containsAll([analyze, report, lint])) ||
+               paths.contains(warm)) {
+        throw new GradleException('DALVETER offline graph rejected')
     }
 }
 def normalLintAbort = { t, state ->

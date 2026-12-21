@@ -2,7 +2,7 @@
 name: DALVETER exact offline Android Lint
 on:
   push:
-    branches: [p0-lint-exact-05c03303-20261221-f-input-trace]
+    branches: [p0-lint-exact-05c03303-20261221-g-prereqs]
 permissions: {}
 concurrency:
   group: dalveter-lint-05c03303-single
@@ -14,8 +14,8 @@ jobs:
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-f-input-trace' &&
-      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-f-input-trace' &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-g-prereqs' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-g-prereqs' &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
       toJSON(github.event.forced) == 'false' &&
@@ -48,11 +48,11 @@ jobs:
           set -euo pipefail
           cd "$(dirname "$0")"
           sha256sum --check --status <<'PINNED'
-          0e070965434709070257d2f3df25adb6fed1807dbbf3ada90b47b3b298f457ee  lint_controller.py
-          16e32a30f91f3e1aa106e9da0feed766a769057e10b4a461b6f760b228a7e537  lint-graph.init.gradle
+          e35ca8777e96d31daf0e974de8c6302b76c27d9f6d85dd3a26f133ad456f4c75  lint_controller.py
+          40010251daabebba90087e7a03252b1ccaeb509e311964eca230b420eea997b8  lint-graph.init.gradle
           79c16d7bb7f6a9fd72e650ff2bfce8948aac56bd16290b7ea1b69841f59a8c11  verify_lint_receipt.py
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
-          d6895f5e0a5c21dfe5d70e594e647c53a42f37ef818768b8221be60d51a2bdd2  lint_warm_trace.py
+          91678315673feb75df0e7df8202af35881c22a5bdc28645806e586f74f9ad308  lint_warm_trace.py
           PINNED
           DALVETER_PINS
           chmod 755 "$w/pin-lint"
@@ -191,7 +191,7 @@ jobs:
           if [[ "$mode" == warm ]]; then echo DV_WARM_STAGE_BEGIN; fi
           root=$(dirname "$0")
           cd "$root/src"
-          args=(--no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I ../lint-graph.init.gradle :app:lintDebug)
+          args=(--no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I ../lint-graph.init.gradle)
           shared=(/usr/bin/setpriv --reuid=lintjvm --regid=lintjvm --init-groups --no-new-privs /usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/lintjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/lintjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_LINT_MODE=$mode" LC_ALL=C.UTF-8)
           limit=$(python3 -I "$root/lint_controller.py" budget "$root")
           [[ "$limit" =~ ^[0-9]+$ && "$limit" -ge 240 && "$limit" -le 3030 ]]
@@ -200,7 +200,7 @@ jobs:
               # Keep the inner deadline below the graph-step timeout so the
               # sanitized receipt still runs even when warm-up takes too long.
               if (( limit > 960 )); then limit=960; fi
-              args+=(--dry-run)
+              args+=(:app:dalveterPrepareLintDebug)
               printf '%s\n' "${args[@]}" >"$root/warm.argv"
               python3 -I "$root/lint_controller.py" check-warm "$root"
               echo DV_WARM_STAGE_ARGV_OK
@@ -208,7 +208,7 @@ jobs:
                 "${shared[@]}" "$root/gradle-8.9/bin/gradle" \
                 "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=__DV_PORT__" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=__DV_PORT__" "${args[@]}"
           else
-              args=(--offline "${args[@]}")
+              args=(--offline "${args[@]}" :app:lintDebug)
               printf '%s\n' "${args[@]}" >"$root/runtime.argv"
               python3 -I "$root/lint_controller.py" check-runtime "$root"
               # The fresh netns has only loopback; a separate PID scope cleanup kills
@@ -223,7 +223,7 @@ jobs:
           fi
           SH
           chmod 755 runlint
-      - name: Warm official inputs from the checked dry-run Lint graph
+      - name: Execute genuine Lint prerequisites and warm analysis inputs after their producers
         id: graph
         timeout-minutes: 19
         shell: bash
@@ -234,7 +234,7 @@ jobs:
           "$P0/runlint" warm >"$P0/lint.warm.log" 2>&1 || rc=$?
           python3 -I "$P0/lint_warm_trace.py" "$P0/lint.warm.log" "$rc"
           test ! -e "$P0/src/app/build/reports/lint-results-debug.xml"
-          echo 'lint_graph=READY analysis_execution=NOT_RUN'
+          echo 'lint_prerequisites=READY analysis_execution=NOT_RUN'
       - name: Verify clean pinned source and inputs after isolated warmup
         id: prelint
         shell: bash
