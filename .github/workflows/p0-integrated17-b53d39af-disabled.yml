@@ -11,7 +11,6 @@ concurrency:
 jobs:
   verify_integrated17:
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
