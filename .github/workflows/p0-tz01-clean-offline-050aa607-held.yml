@@ -3,10 +3,10 @@ name: DALVETER held TZ-01 clean cached offline compile
 on:
   push:
     # First creation only. Never delete/recreate or reuse this name.
-    branches: [p0-tz01-clean-offline-050aa607-20261221-held1]
+    branches: [p0-tz01-clean-offline-050aa607-20261221-held2]
 permissions: {}
 concurrency:
-  group: dalveter-p0-tz01-clean-offline-050aa607-20261221-held1
+  group: dalveter-p0-tz01-clean-offline-050aa607-20261221-held2
   cancel-in-progress: false
 jobs:
   verify_clean_compile:
@@ -17,8 +17,8 @@ jobs:
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-tz01-clean-offline-050aa607-20261221-held1' &&
-      github.event.ref == 'refs/heads/p0-tz01-clean-offline-050aa607-20261221-held1' &&
+      github.ref == 'refs/heads/p0-tz01-clean-offline-050aa607-20261221-held2' &&
+      github.event.ref == 'refs/heads/p0-tz01-clean-offline-050aa607-20261221-held2' &&
       github.event.created == true &&
       toJSON(github.event.created) == 'true' &&
       github.event.deleted == false &&
@@ -31,7 +31,7 @@ jobs:
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-tz01-clean-offline-050aa607-held.yml@refs/heads/p0-tz01-clean-offline-050aa607-20261221-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-tz01-clean-offline-050aa607-held.yml@refs/heads/p0-tz01-clean-offline-050aa607-20261221-held2'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:
@@ -48,8 +48,8 @@ jobs:
           [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux &&
              "${RUNNER_ARCH:-}" == X64 && "${RUNNER_DEBUG:-0}" != 1 ]]
           [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
-          approved_ref='refs/heads/p0-tz01-clean-offline-050aa607-20261221-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-tz01-clean-offline-050aa607-held.yml@refs/heads/p0-tz01-clean-offline-050aa607-20261221-held1'
+          approved_ref='refs/heads/p0-tz01-clean-offline-050aa607-20261221-held2'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-tz01-clean-offline-050aa607-held.yml@refs/heads/p0-tz01-clean-offline-050aa607-20261221-held2'
           [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
           [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
@@ -89,7 +89,7 @@ jobs:
           done
           cd "$w"
           sha256sum --check --status <<'PINNED'
-          a350e0974a05387768a65e4a8113efe954d3b76c35f185652f788c896fd35945  run_tz01_clean_compile.sh
+          6c63b3a33e1e46acf9ad7df7920ccb57255fd8a4e68e13c15fe7d6fb78f7cc6a  run_tz01_clean_compile.sh
           d3d354c513b4b758b0f7b037f2378097e14458113adf5d53459176d924fe94f2  verify_tz01_clean_compile.py
           e4611decdf42a2f9ff3baf7839aaefd12143a12d092f7084c4b76738ab3499bc  tz01-clean-compile.init.gradle
           b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py

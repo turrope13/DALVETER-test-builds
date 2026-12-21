@@ -90,19 +90,61 @@ checkout() {
     sudo -n test ! -e "$w/home-$area/gradle"
     integrity "$area-before" "$area"
 }
+worker_paths() {
+    local mode=$1 uid gid rc=0 reason
+    shift
+    case "$mode" in readonly|quarantine) ;; *) return 2 ;; esac
+    [[ $# -ge 1 ]] || return 2
+    if ! uid=$(/usr/bin/id -u "$user") || ! gid=$(/usr/bin/id -g "$user") ||
+        [[ ! "$uid" =~ ^[1-9][0-9]*$ || ! "$gid" =~ ^[1-9][0-9]*$ ]]; then
+        printf '%s\n' 'tz01_worker_guard=BLOCKED code=WORKER_IDENTITY' >&2
+        return 2
+    fi
+    # Invert access tests only inside the authenticated worker. A sudo/setpriv
+    # failure is an execution error, not evidence that a path was inaccessible.
+    sudo -n "${worker[@]}" /bin/sh -eu -c '
+        uid=$1; gid=$2; mode=$3; shift 3
+        actual_uid=$(/usr/bin/id -u) || exit 71
+        actual_gid=$(/usr/bin/id -g) || exit 71
+        test "$actual_uid" = "$uid" && test "$actual_gid" = "$gid" || exit 71
+        for path do
+            case "$mode" in
+                readonly)
+                    test -r "$path" || exit 72
+                    if test -d "$path"; then test -x "$path" || exit 72; fi
+                    test ! -w "$path" || exit 73
+                    ;;
+                quarantine) test ! -x "$path" || exit 74 ;;
+                *) exit 75 ;;
+            esac
+        done
+    ' sh "$uid" "$gid" "$mode" "$@" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        0) return 0 ;;
+        71) reason=WORKER_IDENTITY ;;
+        72) reason=INPUT_UNREADABLE ;;
+        73) reason=INPUT_WRITABLE ;;
+        74) reason=QUARANTINE_TRAVERSABLE ;;
+        *) reason=WORKER_EXECUTION ;;
+    esac
+    printf 'tz01_worker_guard=BLOCKED code=%s\n' "$reason" >&2
+    return 2
+}
 pin_inputs() {
-    (cd "$tools" && sha256sum --check --status "$w/toolchain-files.sha256")
-    (cd "$w/sdks" && sha512sum --check --status "$w/sdks.sha512")
-    for p in "$tools" "$tools/gradle-8.9" "$java" "$sdk" "$w/sdks"; do
-        sudo -n "${worker[@]}" /usr/bin/test -r "$p"
-        ! sudo -n "${worker[@]}" /usr/bin/test -w "$p"
-    done
+    (cd "$tools" && sha256sum --check --status "$w/toolchain-files.sha256") || return 2
+    (cd "$w/sdks" && sha512sum --check --status "$w/sdks.sha512") || return 2
+    worker_paths readonly "$tools" "$tools/gradle-8.9" "$tools/gradle-8.9/bin/gradle" \
+        "$java" "$java/bin/java" "$java/bin/javac" "$sdk" \
+        "$sdk/platforms/android-35/android.jar" "$sdk/build-tools/34.0.0/aapt2" \
+        "$w/sdks" "$w/sdks/"*.jar || return 2
 }
 
 stage=prepare
 disk_floor 11
 for tool in /usr/bin/setpriv /usr/bin/unshare /usr/bin/python3 /usr/bin/curl /usr/bin/git /usr/sbin/ip; do [[ -x "$tool" ]]; done
-! id "$user" >/dev/null 2>&1
+account_rc=0
+/usr/bin/getent passwd "$user" >/dev/null 2>&1 || account_rc=$?
+[[ "$account_rc" == 2 ]]
 sudo -n useradd -M -d /nonexistent -s /usr/sbin/nologin "$user"
 made_user=1
 "${gitclean[@]}" init -q --bare "$w/source.git"
@@ -205,8 +247,11 @@ sudo -n mv -T -- "$w/src-warm" "$w/warm-quarantine/source"
 mv -T -- "$w/meta-warm.git" "$w/warm-quarantine/git-metadata"
 sudo -n mv -T -- "$w/home-warm" "$w/warm-quarantine/home"
 [[ ! -e "$w/src-warm" && ! -L "$w/src-warm" && ! -e "$w/home-warm" && ! -L "$w/home-warm" ]]
-! sudo -n "${worker[@]}" /usr/bin/test -x "$w/warm-quarantine"
-! sudo -n "${worker[@]}" /usr/bin/test -w "$w/shared-deps"
+[[ -d "$w/warm-quarantine" && ! -L "$w/warm-quarantine" &&
+   "$(stat -c '%u:%a' -- "$w/warm-quarantine")" == "$(id -u):700" ]]
+worker_paths quarantine "$w/warm-quarantine"
+worker_paths readonly "$w/shared-deps" "$w/shared-deps/modules-2" \
+    "$w/shared-deps/modules-2/files-2.1" "$w/shared-deps/modules-2/metadata-2.106"
 printf 'tz01_warm_outputs=UNAVAILABLE_TO_OFFLINE_WORKER %s\n' "$(cat "$w/cache-sealed.proof")"
 
 stage=offline-fresh-checkout
