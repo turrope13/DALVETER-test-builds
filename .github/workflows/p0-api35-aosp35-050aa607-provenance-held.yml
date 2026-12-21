@@ -2,10 +2,10 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-offline-diag-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-offline-byte-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-offline-diag-held1
+  group: p0-api35-aosp35-050aa607-20261221-offline-byte-held1
   cancel-in-progress: false
 jobs:
   provenance:
@@ -17,7 +17,7 @@ jobs:
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -26,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -40,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-diag-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-offline-byte-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -789,7 +789,99 @@ jobs:
           block() { echo "$1"; exit 2; }
           adb_bin="$ANDROID_HOME/platform-tools/adb"
           d() { timeout 18 "$adb_bin" -s "$ANDROID_SERIAL" "$@"; }
-          prop() { d shell getprop "$1" | tr -d '\r\n'; }
+          # BEGIN GUEST ADB BYTE EVIDENCE
+          observe_adb() {
+            local budget=$1 kind=$2
+            shift 2
+            python3 -I - "$adb_bin" "$ANDROID_SERIAL" "$budget" "$kind" "$TMPDIR" "$@" 2>/dev/null <<'PYADBEVIDENCE'
+          import os, re, resource, stat, subprocess, sys, tempfile
+          
+          LIMITS = dict(boot=128, api=128, abi=128, qemu=128, user=128, airplane=128, wifi=128,
+                        default=1024 * 1024)
+          
+          def capture(argv, seconds, limit, directory):
+              # The child can only write a bounded regular private file, and no raw data reaches Bash.
+              def cap_file():
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+              try:
+                  with tempfile.TemporaryFile(mode="w+b", dir=directory) as stream:
+                      if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                          return None
+                      outcome = subprocess.run(
+                          ["/usr/bin/timeout", "--signal=KILL", f"{seconds}s", *argv],
+                          stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL,
+                          preexec_fn=cap_file, check=False,
+                      )
+                      if outcome.returncode != 0:
+                          return None
+                      stream.seek(0)
+                      return stream.read(limit)
+              except (OSError, ValueError, subprocess.SubprocessError):
+                  return None
+          
+          def classify(kind, data):
+              unknown = "OFFLINE_POLL_DEFAULT_UNKNOWN" if kind == "default" else "UNKNOWN"
+              if not data or len(data) >= LIMITS[kind] or not data.endswith(b"\n"):
+                  return unknown
+              try:
+                  lines = [row.removesuffix(b"\r").decode("utf-8") for row in data[:-1].split(b"\n")]
+              except UnicodeError:
+                  return unknown
+              if any(row and not row.isprintable() for row in lines):
+                  return unknown
+              if kind == "default":
+                  rows = [row for row in lines if re.match(r"^ *Active default network *:", row)]
+                  if len(rows) == 1 and re.fullmatch(r" *Active default network: none *", rows[0]):
+                      return "OFFLINE_WITNESSED"
+                  if len(rows) == 1 and re.fullmatch(r" *Active default network: [0-9]+ *", rows[0]):
+                      return "OFFLINE_POLL_DEFAULT_PRESENT"
+                  return unknown
+              if len(lines) != 1:
+                  return unknown
+              value = lines[0]
+              if kind == "qemu":
+                  return {"1": "EXPECTED", "0": "FALLBACK", "": "FALLBACK"}.get(value, unknown)
+              if kind == "airplane":
+                  return {"0": "0", "1": "1"}.get(value, unknown)
+              if kind == "wifi":
+                  return {"0": "0", "1": "1", "2": "2", "3": "3"}.get(value, unknown)
+              expected = {"boot": "1", "api": "35", "abi": "x86_64", "user": "0"}[kind]
+              return "EXPECTED" if value == expected else unknown
+          
+          if __name__ == "__main__":
+              adb, serial, budget, kind, directory, *command = sys.argv[1:]
+              if budget not in {str(n) for n in range(1, 19)} or kind not in LIMITS:
+                  raise SystemExit(2)
+              raw = capture([adb, "-s", serial, *command], int(budget), LIMITS[kind], directory)
+              if raw is None:
+                  raise SystemExit(2)
+              print(classify(kind, raw))
+          PYADBEVIDENCE
+          }
+          boot_complete() {
+            local value
+            value=$(observe_adb 18 boot shell getprop sys.boot_completed) || return 1
+            [[ "$value" == EXPECTED ]]
+          }
+          check_boot_identity() {
+            local value
+            value=$(observe_adb 18 api shell getprop ro.build.version.sdk) || return 1
+            [[ "$value" == EXPECTED ]] || return 1
+            value=$(observe_adb 18 abi shell getprop ro.product.cpu.abi) || return 1
+            [[ "$value" == EXPECTED ]] || return 1
+            value=$(observe_adb 18 qemu shell getprop ro.boot.qemu) || return 1
+            case "$value" in
+              EXPECTED) ;;
+              FALLBACK)
+                value=$(observe_adb 18 qemu shell getprop ro.kernel.qemu) || return 1
+                [[ "$value" == EXPECTED ]] || return 1
+                ;;
+              *) return 1 ;;
+            esac
+            value=$(observe_adb 18 user shell cmd activity get-current-user) || return 1
+            [[ "$value" == EXPECTED ]]
+          }
+          # END GUEST ADB BYTE EVIDENCE
           links=$(/usr/sbin/ip -o link show) || block AVD_ISOLATION
           [[ "$(printf '%s\n' "$links" | wc -l)" == 1 && "$links" == *": lo: "* ]] || block AVD_ISOLATION
           ipv4=$(/usr/sbin/ip route show) || block AVD_ISOLATION
@@ -858,13 +950,11 @@ jobs:
           trap stop EXIT
           timeout 15 "$adb_bin" start-server >/dev/null 2>&1 || block AVD_BOOT_OR_IDENTITY
           end=$((SECONDS+380))
-          until [[ "$(prop sys.boot_completed 2>/dev/null || true)" == 1 ]]; do
+          until boot_complete; do
             kill -0 "$emu" && (( SECONDS < end )) || block AVD_BOOT_OR_IDENTITY
             sleep 3
           done
-          [[ "$(prop ro.build.version.sdk)" == 35 && "$(prop ro.product.cpu.abi)" == x86_64 ]] || block AVD_BOOT_OR_IDENTITY
-          [[ "$(prop ro.boot.qemu)" == 1 || "$(prop ro.kernel.qemu)" == 1 ]] || block AVD_BOOT_OR_IDENTITY
-          [[ "$(d shell cmd activity get-current-user | tr -d '\r\n')" == 0 ]] || block AVD_BOOT_OR_IDENTITY
+          check_boot_identity || block AVD_BOOT_OR_IDENTITY
           # BEGIN GUEST OFFLINE EVIDENCE
           configure_offline() {
             d shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || block OFFLINE_CMD_AIRPLANE_EXIT
@@ -876,11 +966,11 @@ jobs:
             shift
             (( budget > 0 )) || return 124
             if (( budget > 18 )); then budget=18; fi
-            timeout --signal=KILL "${budget}s" "$adb_bin" -s "$ANDROID_SERIAL" "$@"
+            observe_adb "$budget" "$@"
           }
           offline_probe() {
             local deadline=$1 value
-            if ! value=$(poll_d "$deadline" shell settings get global airplane_mode_on 2>/dev/null | tr -d '\r'); then
+            if ! value=$(poll_d "$deadline" airplane shell settings get global airplane_mode_on); then
               echo OFFLINE_POLL_AIRPLANE_READ
               return
             fi
@@ -889,7 +979,7 @@ jobs:
               0) echo OFFLINE_POLL_AIRPLANE_NOT_ENABLED; return ;;
               *) echo OFFLINE_POLL_AIRPLANE_UNKNOWN; return ;;
             esac
-            if ! value=$(poll_d "$deadline" shell settings get global wifi_on 2>/dev/null | tr -d '\r'); then
+            if ! value=$(poll_d "$deadline" wifi shell settings get global wifi_on); then
               echo OFFLINE_POLL_WIFI_READ
               return
             fi
@@ -899,17 +989,7 @@ jobs:
               1|2) echo OFFLINE_POLL_WIFI_NOT_ZERO; return ;;
               *) echo OFFLINE_POLL_WIFI_UNKNOWN; return ;;
             esac
-            # The old anchored "none" is mandatory; missing, unknown or duplicate lines are not evidence.
-            # Stream raw dumpsys only into the parser; capture a fixed token, not the payload.
-            if ! value=$(poll_d "$deadline" shell dumpsys connectivity 2>/dev/null | tr -d '\r' | awk '
-              /^[[:blank:]]*Active default network[[:blank:]]*:/ { rows++ }
-              /^ *Active default network: none *$/ { none++ }
-              /^ *Active default network: [0-9]+ *$/ { numeric++ }
-              END {
-                if (rows == 1 && none == 1) print "OFFLINE_WITNESSED"
-                else if (rows == 1 && numeric == 1) print "OFFLINE_POLL_DEFAULT_PRESENT"
-                else print "OFFLINE_POLL_DEFAULT_UNKNOWN"
-              }'); then
+            if ! value=$(poll_d "$deadline" default shell dumpsys connectivity); then
               echo OFFLINE_POLL_DEFAULT_READ
               return
             fi

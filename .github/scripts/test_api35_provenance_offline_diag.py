@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """Synthetic only; no ADB, emulator, writable state, network or CI job."""
 from pathlib import Path
+import os
+import sys
 import subprocess
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 def load_workflow(source):
-    global guest, classify
-    guest = textwrap.dedent(source.split("          # BEGIN GUEST OFFLINE EVIDENCE\n", 1)[1]
+    global guest, classify, adb_bytes
+    byte_helpers = textwrap.dedent(source.split("          # BEGIN GUEST ADB BYTE EVIDENCE\n", 1)[1]
+                                        .split("          # END GUEST ADB BYTE EVIDENCE\n", 1)[0])
+    byte_parser = byte_helpers.split("<<'PYADBEVIDENCE'\n", 1)[1].split("\nPYADBEVIDENCE\n", 1)[0]
+    adb_bytes = {"__name__": "synthetic_api35_adb_bytes"}
+    exec(compile(byte_parser, "<exact ADB byte parser>", "exec"), adb_bytes)
+    guest = byte_helpers + "\n" + textwrap.dedent(source.split("          # BEGIN GUEST OFFLINE EVIDENCE\n", 1)[1]
                                  .split("          # END GUEST OFFLINE EVIDENCE\n", 1)[0])
     receipt = textwrap.dedent(source.split("<<'PYGUESTRECEIPT'", 1)[1].split("\n", 1)[1]
                                    .split("          PYGUESTRECEIPT\n", 1)[0])
@@ -53,84 +61,164 @@ d() {
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (2 if code else 0, code, calls))
 
+    def test_nonzero_adb_exit_does_not_admit_expected_boot_stdout(self):
+        for kind, good in (("boot", b"1\n"), ("api", b"35\n"), ("abi", b"x86_64\n"),
+                           ("qemu", b"1\n"), ("user", b"0\n"), ("airplane", b"1\n"),
+                           ("wifi", b"0\n"), ("default", b"Active default network: none\n")):
+            with self.subTest(kind=kind):
+                limit = adb_bytes["LIMITS"][kind]
+                argv = [sys.executable, "-B", "-c",
+                        f"import sys; sys.stdout.buffer.write({good!r}); sys.exit(7)"]
+                with patch.object(adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+                    self.assertIsNone(adb_bytes["capture"](argv, 2, limit, "/unused"))
+                    argv[-1] = argv[-1].removesuffix("; sys.exit(7)")
+                    self.assertEqual(adb_bytes["capture"](argv, 2, limit, "/unused"), good)
+
+    def test_capture_is_file_size_limited_even_for_flooding_command(self):
+        argv = [sys.executable, "-B", "-c", "import os; os.write(1, b'X' * 8192)"]
+        with patch.object(adb_bytes["tempfile"], "TemporaryFile", self.memory_file):
+            bounded = adb_bytes["capture"](argv, 2, 128, "/unused")
+        # A partial successful write still cannot become valid admission evidence.
+        if bounded is not None:
+            self.assertEqual(len(bounded), 128)
+            self.assertEqual(adb_bytes["classify"]("boot", bounded), "UNKNOWN")
+
+    @staticmethod
+    def memory_file(**_kwargs):
+        return os.fdopen(os.memfd_create("api35-synthetic-regular-stdout"), "w+b")
+
+    def test_boot_gate_rejects_each_nonzero_result_and_unparseable_qemu(self):
+        stub = r'''
+observe_adb() {
+  local field value=EXPECTED
+  case "$*" in
+    "18 boot shell getprop sys.boot_completed") field=boot ;;
+    "18 api shell getprop ro.build.version.sdk") field=api ;;
+    "18 abi shell getprop ro.product.cpu.abi") field=abi ;;
+    "18 qemu shell getprop ro.boot.qemu") field=qemu; value="$qemu" ;;
+    "18 qemu shell getprop ro.kernel.qemu") field=fallback ;;
+    "18 user shell cmd activity get-current-user") field=user ;;
+    *) return 95 ;;
+  esac
+  printf '%s\n' "$field" >&3
+  printf '%s\n' "$value"
+  [[ "$fail" != "$field" ]]
+}
+'''
+        for qemu, fail, calls, ok in (
+            ("EXPECTED", "boot", "boot\n", False),
+            ("EXPECTED", "api", "boot\napi\n", False),
+            ("EXPECTED", "abi", "boot\napi\nabi\n", False),
+            ("EXPECTED", "qemu", "boot\napi\nabi\nqemu\n", False),
+            ("FALLBACK", "qemu", "boot\napi\nabi\nqemu\n", False),
+            ("UNKNOWN", "-", "boot\napi\nabi\nqemu\n", False),
+            ("FALLBACK", "fallback", "boot\napi\nabi\nqemu\nfallback\n", False),
+            ("EXPECTED", "user", "boot\napi\nabi\nqemu\nuser\n", False),
+            ("EXPECTED", "-", "boot\napi\nabi\nqemu\nuser\n", True),
+            ("FALLBACK", "-", "boot\napi\nabi\nqemu\nfallback\nuser\n", True),
+        ):
+            with self.subTest(qemu=qemu, fail=fail):
+                cmd = 'qemu=$1; fail=$2; exec 3>&2; boot_complete && check_boot_identity && echo SCOPED'
+                result = run_guest(stub, cmd, qemu, fail)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (0 if ok else 1, "SCOPED\n" if ok else "", calls))
+
+    def test_scalar_value_controls_and_line_endings_are_byte_safe(self):
+        decode = adb_bytes["classify"]
+        for kind, raw, expected in (
+            ("boot", b"1\n", "EXPECTED"),
+            ("api", b"35\r\n", "EXPECTED"),
+            ("api", b"3\r5\n", "UNKNOWN"),
+            ("abi", b"x86_64\n", "EXPECTED"),
+            ("abi", b"x86_\x0064\n", "UNKNOWN"),
+            ("user", b"0\r", "UNKNOWN"),
+            ("user", b"0\n\n", "UNKNOWN"),
+            ("qemu", b"\n", "FALLBACK"),
+            ("qemu", b"0\n", "FALLBACK"),
+            ("qemu", b"", "UNKNOWN"),
+            ("qemu", b"1\x00\n", "UNKNOWN"),
+            ("airplane", b"1\r\n", "1"),
+            ("airplane", b"1\x00\n", "UNKNOWN"),
+            ("wifi", b"0\r\n", "0"),
+            ("wifi", b"0\r\r\n", "UNKNOWN"),
+            ("wifi", b"0\n0\n", "UNKNOWN"),
+        ):
+            with self.subTest(kind=kind, raw=raw):
+                self.assertEqual(decode(kind, raw), expected)
+
+    def test_default_line_anchored_exact_and_unambiguous(self):
+        decode = adb_bytes["classify"]
+        for raw, code in (
+            (b"Hidden default network: none\n Active default network: none   \r\nUNSAFE_PAYLOAD\n",
+             "OFFLINE_WITNESSED"),
+            (b"Active default network: 123\n", "OFFLINE_POLL_DEFAULT_PRESENT"),
+            (b"Active default network: none\nActive default network: 123\n",
+             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: none\nActive default network: none\n",
+             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: none\n\tActive default network : 123\n",
+             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: n\x00one\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: n\rone\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: none", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"prefix Active default network: none\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: none/garbage\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: null\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"Active default network: none\n\xff\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+            (b"", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(decode("default", raw), code)
+
     def test_poll_reads_adb_exit_even_when_output_looks_good(self):
         for slot, code in (("airplane", "AIRPLANE"), ("wifi", "WIFI"), ("default", "DEFAULT")):
             with self.subTest(slot=slot):
-                self.check_probe("1\r\n", "0\r\n", " Active default network: none\r\n",
-                                 "OFFLINE_POLL_" + code + "_READ", slot)
+                self.check_probe("1", "0", "OFFLINE_WITNESSED", "OFFLINE_POLL_" + code + "_READ", slot)
 
     def test_setting_state_codes_are_not_equivalent_to_positive_evidence(self):
         for air, wifi, code in (
             ("0", "0", "AIRPLANE_NOT_ENABLED"),
-            ("null", "0", "AIRPLANE_UNKNOWN"),
+            ("UNKNOWN", "0", "AIRPLANE_UNKNOWN"),
             ("1", "3", "WIFI_DISABLED_BY_AIRPLANE"),
             ("1", "1", "WIFI_NOT_ZERO"),
             ("1", "2", "WIFI_NOT_ZERO"),
-            ("1", "null", "WIFI_UNKNOWN"),
+            ("1", "UNKNOWN", "WIFI_UNKNOWN"),
         ):
             with self.subTest(air=air, wifi=wifi):
-                self.check_probe(air, wifi, "Active default network: none",
-                                 "OFFLINE_POLL_" + code)
+                self.check_probe(air, wifi, "OFFLINE_WITNESSED", "OFFLINE_POLL_" + code)
+        for state in ("OFFLINE_WITNESSED", "OFFLINE_POLL_DEFAULT_PRESENT", "OFFLINE_POLL_DEFAULT_UNKNOWN"):
+            self.check_probe("1", "0", state, state)
 
-    def test_default_line_anchored_exact_and_unambiguous(self):
-        for raw, code in (
-            ("Hidden default network: none\n Active default network: none   \r\nUNSAFE_PAYLOAD",
-             "OFFLINE_WITNESSED"),
-            ("Active default network: 123\n", "OFFLINE_POLL_DEFAULT_PRESENT"),
-            ("Active default network: none\nActive default network: 123",
-             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("Active default network: none\nActive default network: none",
-             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("Active default network: none\n\tActive default network : 123",
-             "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("SYNTHETIC_NUL", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("prefix Active default network: none\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("Active default network: none/garbage\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("Active default network: null\n", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-            ("", "OFFLINE_POLL_DEFAULT_UNKNOWN"),
-        ):
-            with self.subTest(raw=raw):
-                self.check_probe("1", "0", raw, code)
-
-    def check_probe(self, air, wifi, raw, expected, fail="none"):
+    def check_probe(self, air, wifi, default, expected, fail="none"):
         stub = r'''
 poll_d() {
   shift
-  local stage value
   case "$*" in
-    "shell settings get global airplane_mode_on") stage=airplane; value=$air ;;
-    "shell settings get global wifi_on") stage=wifi; value=$wifi ;;
-    "shell dumpsys connectivity") stage=default; value=$raw ;;
+    "airplane shell settings get global airplane_mode_on") stage=airplane; value=$air ;;
+    "wifi shell settings get global wifi_on") stage=wifi; value=$wifi ;;
+    "default shell dumpsys connectivity") stage=default; value=$net ;;
     *) return 95 ;;
   esac
-  printf 'UNSAFE_STDERR\n' >&2
-  if [[ "$value" == SYNTHETIC_NUL ]]; then
-    printf 'Active default network: n\000one\n'
-  else
-    printf '%s' "$value"
-  fi
+  printf '%s\n' "$value"
   [[ "$fail" != "$stage" ]]
 }
 '''
         result = run_guest(
-            stub, 'air=$1; wifi=$2; raw=$3; fail=$4; offline_probe "$((SECONDS + 45))"',
-            air, wifi, raw, fail,
+            stub, 'air=$1; wifi=$2; net=$3; fail=$4; offline_probe "$((SECONDS + 45))"',
+            air, wifi, default, fail,
         )
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (0, expected + "\n", ""))
 
     def test_cumulative_poll_deadline_prevents_another_adb_read(self):
         stub = r'''
-timeout() { printf '%s\n' "$1 $2"; }
-adb_bin=/nonexistent
-ANDROID_SERIAL=emulator-5554
+observe_adb() { printf '%s\n' "$1 $2"; }
 SECONDS=50
 '''
         for delta, rc, prefix in ((0, 124, ""), (-1, 124, ""),
-                                   (5, 0, "--signal=KILL 5s\n"),
-                                   (45, 0, "--signal=KILL 18s\n")):
+                                   (5, 0, "5 airplane\n"), (45, 0, "18 airplane\n")):
             with self.subTest(delta=delta):
-                result = run_guest(stub, 'poll_d "$((SECONDS+$1))" shell getprop', str(delta))
+                result = run_guest(stub, 'poll_d "$((SECONDS+$1))" airplane shell getprop', str(delta))
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (rc, prefix, ""))
 
     def test_poller_expires_with_specific_last_state_not_success(self):
