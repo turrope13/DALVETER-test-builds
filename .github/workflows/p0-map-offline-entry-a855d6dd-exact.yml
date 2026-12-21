@@ -2,18 +2,22 @@ name: P0 isolated map offline entry witnesses on Robolectric API 34
 on:
   push:
     # One freshly created branch per reviewed controller. Never delete/recreate or reuse this name.
-    branches: [p0-map-offline-witness-a855d6dd-20261221-f708ad70]
+    branches: [p0-map-offline-witness-a855d6dd-20261221-e-bridge]
 permissions: {}
 jobs:
   map:
+    # HOLD: unlock only in a separately reviewed commit after exact Lint E
+    # 26067367c1a5874d08151a4cdb860264184f1249 shows real EXACT_DRY_RUN_READY
+    # and SEAL_OK for the pinned bridge below. A synthetic fixture is not readiness.
     if: >-
+      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       github.event.repository.private == false &&
       toJSON(github.event.repository.private) == 'false' &&
-      github.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-f708ad70' &&
-      github.event.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-f708ad70' &&
+      github.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-e-bridge' &&
+      github.event.ref == 'refs/heads/p0-map-offline-witness-a855d6dd-20261221-e-bridge' &&
       github.event.created == true &&
       toJSON(github.event.created) == 'true' &&
       github.event.deleted == false &&
@@ -28,12 +32,30 @@ jobs:
     steps:
       - name: Verify the fixed public tree, no preexisting APK/AAB, and preinstalled Android and Java
         id: prepare
+        timeout-minutes: 4
         shell: bash
         run: |
           set -euo pipefail
           w=$(mktemp -d /tmp/p0-map.XXXXXXXX)
           chmod 755 "$w"
+          umask 077
           echo "P0=$w" >> "$GITHUB_ENV"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/lint_warm_bridge.py" >"$w/lint_warm_bridge.py"
+          chmod 644 "$w/lint_warm_bridge.py"
+          cat >"$w/pin-map" <<'DALVETER_MAP_PINS'
+          #!/bin/bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          [[ -f lint_warm_bridge.py && ! -L lint_warm_bridge.py ]]
+          printf '%s  %s\n' 'b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770' lint_warm_bridge.py | sha256sum --check --status
+          DALVETER_MAP_PINS
+          chmod 755 "$w/pin-map"
+          "$w/pin-map"
+          umask 022
           cat >"$w/integrity" <<'SH'
           #!/bin/bash
           set -uo pipefail
@@ -103,12 +125,13 @@ jobs:
           echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3 robolectric=4.14.1"
       - name: Verify the official Gradle 8.9 archive
         id: inputs
+        timeout-minutes: 4
         shell: bash
         run: |
           set -euo pipefail
           cd "$P0"
           python3 - <<'PY'
-          import urllib.request as u, urllib.parse as p, shutil
+          import urllib.request as u, urllib.parse as p, time
           class Guard(u.HTTPRedirectHandler):
               def redirect_request(self,req,fp,code,msg,headers,newurl):
                   t=p.urlsplit(newurl)
@@ -117,63 +140,38 @@ jobs:
                   return super().redirect_request(req,fp,code,msg,headers,newurl)
           url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
           try:
-              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f: shutil.copyfileobj(r,f)
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f:
+                  limit=160*1024*1024
+                  deadline=time.monotonic()+120
+                  if r.status != 200: raise RuntimeError("gradle_http")
+                  written=0
+                  while True:
+                      buf=r.read(1024*1024)
+                      if not buf: break
+                      written+=len(buf)
+                      if written>limit or time.monotonic()>deadline: raise RuntimeError("gradle_download_bound")
+                      f.write(buf)
           except Exception:
               raise SystemExit("gradle_distribution_download_failed")
           PY
           echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
           unzip -q gradle.zip
+          # The validated archive is the authority for the extracted distribution.
+          (cd gradle-8.9 && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > gradle-files.lock
+          chmod -R a-w gradle-8.9
       - name: Limit the dependency bootstrap to official HTTPS repositories
         id: network
+        timeout-minutes: 1
         shell: bash
         run: |
           set -euo pipefail
           cd "$P0"
-          # Bootstrap runs as a dedicated uid with no inherited cloud/Actions credentials.
-          # Only loopback (Gradle workers + this allowlisted proxy) is reachable by that uid.
-          uid=$(id -u mapjvm)
-          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
-          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" ! -o lo -j REJECT
-          cat > proxy.py <<'PY'
-          import select,socket,socketserver,threading
-          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org","maven-central.storage-download.googleapis.com"}
-          reported=set()
-          report_lock=threading.Lock()
-          class H(socketserver.StreamRequestHandler):
-              rbufsize=0
-              def handle(self):
-                  req=self.rfile.readline(512).split()
-                  if len(req)!=3 or req[0]!=b"CONNECT": return
-                  host,sep,port=req[1].decode("ascii").partition(":")
-                  if host not in ok or port!="443" or not sep: return
-                  for i in range(32):
-                      if self.rfile.readline(8192)==b"\r\n": break
-                  else: return
-                  with socket.create_connection((host,443),20) as up:
-                      up.settimeout(None)
-                      with report_lock:
-                          if host not in reported:
-                              print("repository_route="+host,flush=True)
-                              reported.add(host)
-                      self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                      sockets=[self.connection,up]
-                      while True:
-                          ready,_,_=select.select(sockets,[],[],120)
-                          if not ready: return
-                          for s in ready:
-                              data=s.recv(65536)
-                              if not data: return
-                              (up if s is self.connection else self.connection).sendall(data)
-          class Server(socketserver.ThreadingTCPServer):
-              daemon_threads=True
-              def handle_error(self,*args): pass
-          with Server(("127.0.0.1",0),H) as server:
-              with open("port","x") as f: print(server.server_address[1],file=f)
-              server.serve_forever()
-          PY
-          python3 proxy.py >"$P0/repository-routes.log" 2>/dev/null &
-          for _ in {1..50}; do test -s port && break; sleep .1; done
-          test -s port
+          # No host listener or firewall edits. Graph and warm each admit
+          # their command into a fresh namespace using the pinned E bridge.
+          "$P0/pin-map"
+          test -x /usr/bin/setpriv
+          test -x /usr/bin/unshare
+          test -x /usr/bin/python3
           cat > sdks.gradle <<'GROOVY'
           import org.gradle.api.tasks.testing.Test
           import org.gradle.api.artifacts.repositories.MavenArtifactRepository
@@ -207,31 +205,59 @@ jobs:
                   }
               }
           }
+          gradle.taskGraph.whenReady { graph ->
+              if (graph.allTasks.findAll { it instanceof Test }.collect { it.path } != [':app:testDebugUnitTest']) {
+                  throw new GradleException('Only :app:testDebugUnitTest is admitted')
+              }
+          }
           GROOVY
           cat > rungradle <<'SH'
           #!/bin/bash
           set -euo pipefail
+          umask 077
+          [[ $# == 1 ]] || exit 2
           mode=$1
-          shift
+          case "$mode" in
+            graph) limit=300; modeargs=(--dry-run) ;;
+            warm) limit=900; modeargs=(--test-dry-run) ;;
+            offline) limit=540; modeargs=(--rerun) ;;
+            *) exit 2 ;;
+          esac
           root=$(dirname "$0")
+          "$root/pin-map"
           cd "$root/src"
+          scope=(--tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.defaultGraphicsOfflineEntryWitnesses --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.nativeGraphicsOfflineEntryWitnesses)
           g=("$root/gradle-8.9/bin/gradle" --no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I "$root/sdks.gradle")
-          envs=(env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
-          user=(setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs)
+          envs=(/usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/mapjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/mapjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_ROBOLECTRIC_DIR=$root/sdks" LC_ALL=C.UTF-8)
+          user=(/usr/bin/setpriv --reuid=mapjvm --regid=mapjvm --init-groups --no-new-privs)
+          task=(:app:testDebugUnitTest "${scope[@]}" "${modeargs[@]}")
           if [[ "$mode" == offline ]]; then
-            sudo unshare --net -- sh -ec 'ip link set lo up; exec "$@"' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "$@"
+            sudo /usr/bin/timeout --kill-after=5s "${limit}s" /usr/bin/unshare --net --pid --fork --kill-child=KILL -- /bin/sh -ec '
+              links=$(ip -o link show)
+              [ "$(printf '%s\n' "$links" | wc -l)" -eq 1 ]
+              case "$links" in *': lo: '*) ;; *) exit 2 ;; esac
+              ipv4=$(ip route show)
+              [ -z "$ipv4" ]
+              ipv6=$(ip -6 route show)
+              [ -z "$ipv6" ]
+              ip link set lo up
+              umask 022
+              exec "$@"
+            ' sh "${user[@]}" "${envs[@]}" "${g[@]}" --offline "${task[@]}"
           else
-            p=$(cat "$root/port")
-            sudo "${user[@]}" "${envs[@]}" "${g[@]}" "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=$p" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=$p" "$@"
+            sudo /usr/bin/timeout --kill-after=5s "${limit}s" /usr/bin/python3 -I "$root/lint_warm_bridge.py" launch "$(id -u)" "$(id -g)" \
+              "${user[@]}" "${envs[@]}" "${g[@]}" \
+              -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=__DV_PORT__ -Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=__DV_PORT__ "${task[@]}"
           fi
           SH
           chmod 755 rungradle
       - name: Resolve AGP and check no-packaging task graph (not a test)
         id: graph
+        timeout-minutes: 6
         shell: bash
         run: |
           set -euo pipefail
-          if "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.defaultGraphicsOfflineEntryWitnesses --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.nativeGraphicsOfflineEntryWitnesses --dry-run >"$P0/graph.log" 2>&1; then
+          if "$P0/rungradle" graph >"$P0/graph.log" 2>&1; then
             echo 'graph=READY graph_exit=0 agp_resolution=RESOLVED (no tests executed)'
           else
             rc=$?
@@ -244,6 +270,7 @@ jobs:
           fi
       - name: Verify pinned Robolectric SDKs from the Google Cloud Maven Central mirror
         id: robo
+        timeout-minutes: 6
         if: always() && !cancelled() && (steps.graph.outcome == 'success' || steps.graph.outcome == 'failure')
         shell: bash
         run: |
@@ -298,14 +325,22 @@ jobs:
           echo 'robo_stage=REQUIRED_JARS_VERIFIED'
       - name: Populate clean dependencies and compile, without running test bodies
         id: warm
+        timeout-minutes: 16
         if: success() && steps.graph.outcome == 'success' && steps.robo.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
-          "$P0/rungradle" online :app:testDebugUnitTest --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.defaultGraphicsOfflineEntryWitnesses --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.nativeGraphicsOfflineEntryWitnesses --test-dry-run >"$P0/warm.log" 2>&1
-          # Quarantine any dry-run placeholder results before the network-isolated run.
+          "$P0/rungradle" warm >"$P0/warm.log" 2>&1
+          # Refuse symlink parents before quarantining dry-run output.
+          for component in src src/app src/app/build src/app/build/test-results; do
+            [[ ! -L "$P0/$component" ]]
+          done
           j="$P0/src/app/build/test-results/testDebugUnitTest"
-          if [[ -e "$j" || -L "$j" ]]; then sudo mv -- "$j" "$P0/quarantined-warm-xml"; fi
+          [[ ! -L "$j" ]]
+          if [[ -e "$j" ]]; then
+            [[ -d "$j" && ! -e "$P0/quarantined-warm-xml" && ! -L "$P0/quarantined-warm-xml" ]]
+            sudo mv -T -- "$j" "$P0/quarantined-warm-xml"
+          fi
           [[ ! -e "$j" && ! -L "$j" ]]
           echo 'warm=READY (test bodies not executed)'
           python3 -I - "$P0" <<'PY'
@@ -326,28 +361,57 @@ jobs:
           PY
       - name: Verify exact tracked source and no APK/AAB again after writable warm-up
         id: preoffline
+        timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
+          "$P0/pin-map"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
           "$P0/integrity" pre-offline
           touch "$P0/integrity-pre-offline-ok"
       - name: Execute Default and Native pre-toolbar witnesses, network isolated
         id: test
+        timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
           j="$P0/src/app/build/test-results/testDebugUnitTest"
           [[ ! -e "$j" && ! -L "$j" ]]
-          touch "$P0/started"
+          umask 077
+          set -o noclobber
+          [[ ! -e "$P0/started" && ! -L "$P0/started" && ! -e "$P0/exit" && ! -L "$P0/exit" ]]
+          : >"$P0/started"
           set +e
-          "$P0/rungradle" offline :app:testDebugUnitTest --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.defaultGraphicsOfflineEntryWitnesses --tests ru.dikora.app.ui.MapOfflineOverviewEntryDiagnosticTest.nativeGraphicsOfflineEntryWitnesses --rerun >"$P0/test.log" 2>&1
+          "$P0/rungradle" offline >"$P0/test.log" 2>&1
           rc=$?
           set -e
           echo "$rc" >"$P0/exit"
           echo "gradle_exit=$rc"
           exit "$rc"
+      - name: Stop isolated processes and check integrity even on failure
+        id: post
+        timeout-minutes: 2
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "${P0:-}" && -x "$P0/integrity" ]]
+          uid=$(id -u mapjvm)
+          if sudo pgrep -u "$uid" >/dev/null; then
+            sudo pkill -KILL -u "$uid" || [[ $? == 1 ]]
+          else
+            [[ $? == 1 ]]
+          fi
+          for _ in {1..20}; do if ! sudo pgrep -u "$uid" >/dev/null; then break; fi; sleep .1; done
+          if sudo pgrep -u "$uid" >/dev/null; then echo 'map_runtime=BLOCKED_PROCESS_REMAINS'; exit 2; else [[ $? == 1 ]]; fi
+          "$P0/integrity" after
+          "$P0/pin-map"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
       - name: Publish only safe stage and exact-case evidence, never raw XML or stdout
-        if: always()
+        if: always() && !cancelled()
+        timeout-minutes: 2
         env:
           PREP: ${{ steps.prepare.outcome }}
           INPUTS: ${{ steps.inputs.outcome }}
@@ -357,20 +421,22 @@ jobs:
           WARM: ${{ steps.warm.outcome }}
           PRE_OFFLINE: ${{ steps.preoffline.outcome }}
           TEST_STAGE: ${{ steps.test.outcome }}
+          POST: ${{ steps.post.outcome }}
         shell: bash
         run: |
           set -euo pipefail
           export POST_INTEGRITY=UNAVAILABLE
-          if [[ -n "${P0:-}" && -x "$P0/integrity" ]]; then
-            if "$P0/integrity" after; then POST_INTEGRITY=YES; else POST_INTEGRITY=NO; fi
-          else
-            echo 'integrity_phase=after head_exact=UNAVAILABLE tree_exact=UNAVAILABLE tracked_clean=UNAVAILABLE apk_aab_count=UNAVAILABLE'
+          if [[ "$POST" == success ]]; then
+            export POST_INTEGRITY=YES
+          elif [[ "$POST" == failure ]]; then
+            export POST_INTEGRITY=NO
           fi
           if [[ -n "${P0:-}" ]]; then
-            for host in dl.google.com maven.google.com repo.maven.apache.org plugins.gradle.org plugins-artifacts.gradle.org maven-central.storage-download.googleapis.com; do
-              if [[ -f "$P0/repository-routes.log" && ! -L "$P0/repository-routes.log" ]] &&
-                grep -Fqx "repository_route=$host" "$P0/repository-routes.log"; then
-                echo "repository_connect_observed=$host"
+            for stage in graph warm; do
+              if [[ -f "$P0/$stage.log" && ! -L "$P0/$stage.log" ]] &&
+                [[ "$stage" == graph && "$GRAPH" == success || "$stage" == warm && "$WARM" == success ]] &&
+                grep -Fxq 'DV_WARM_STAGE_SEAL_OK' "$P0/$stage.log"; then
+                echo "repository_bridge_sealed_stage=$stage"
               fi
             done
             for stage in graph warm test; do
