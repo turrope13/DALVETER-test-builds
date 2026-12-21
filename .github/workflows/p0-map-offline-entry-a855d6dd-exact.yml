@@ -10,7 +10,6 @@ jobs:
     # proved the identical pinned bridge seals and offline Lint runs on its separate source.
     # This map controller still requires its own review, fresh one-shot ref and exact offline XML.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
