@@ -18,10 +18,8 @@ HEADER = {"format": "6", "by": "lint 8.7.3"}
 SEVERITIES = ("Fatal", "Error", "Warning", "Information")
 DIGEST = re.compile(r"[a-f0-9]{64}")
 WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
-MESSAGE_CANDIDATE = re.compile(
-    r"""(?P<quote>(?<![\w\\])['"\x60])|(?<![^\s([{=<])"""
-    r"""(?=[^\s'"\x60]*[\\/])"""
-)
+QUOTE_OPEN_AFTER = "([{=<"
+QUOTE_CLOSE_PUNCTUATION = ")]}>.,;:"
 QUOTED_VALUE = {
     quote: re.compile(r"(?s)(?:[^" + quote + r"\\]|\\.)*" + quote)
     for quote in ("'", '"', chr(96))
@@ -90,33 +88,56 @@ def canonical_message_suffix(path, windows, quoted):
     )
 
 
+def comparable_path_prefix_end(value, prefixes, windows, quote=None):
+    if len(value) > MAX_PATH:
+        return None
+    if (quote in value if quote is not None else any(mark in value for mark in QUOTED_VALUE)):
+        return None
+    for prefix in prefixes:
+        if (value.startswith(prefix) and
+                canonical_message_suffix(value[len(prefix):], windows, quote is not None)):
+            return len(prefix)
+    return None
+
+
 def message_key(message, prefixes, windows):
-    # A canonical checkout token is not representable by any literal message.
-    # Treat a quoted value as one unit. Any earlier path-like token (including
-    # shell forms) or unquoted suffix with spaces can be ambiguous; don't guess.
-    parts, literal_start, search_start = [], 0, 0
-    while candidate := MESSAGE_CANDIDATE.search(message, search_start):
-        quote = candidate["quote"]
-        path_start = candidate.end()
-        if quote:
-            quoted = QUOTED_VALUE[quote].match(message, path_start)
-            if quoted is None:
-                break
-            path_limit = quoted.end() - 1
-            search_start = quoted.end()
-        else:
-            path_limit = len(message)
-        if path_limit - path_start <= MAX_PATH:
-            for prefix in prefixes:
-                after_prefix = path_start + len(prefix)
-                if (message.startswith(prefix, path_start, path_limit) and
-                        canonical_message_suffix(message[after_prefix:path_limit], windows, bool(quote))):
-                    parts.append(("literal", message[literal_start:path_start]))
-                    parts.append(("checkout", ""))
-                    literal_start = after_prefix
-                    break
-        if not quote:
+    # A bare path is eligible only when it is the entire message. Even a
+    # pathname with a space in its first relative component can otherwise make
+    # a real checkout prefix look like the start of an unrelated path.
+    bare_end = comparable_path_prefix_end(message, prefixes, windows)
+    if bare_end is not None:
+        return (("literal", ""), ("checkout", ""), ("literal", message[bare_end:]))
+
+    # Process whole, delimited quoted values once. Any earlier unquoted
+    # slash/backslash or ambiguous quoting makes the remaining text literal.
+    # No search through a path's possible prefixes or whitespace boundaries.
+    parts, literal_start, cursor = [], 0, 0
+    while cursor < len(message):
+        quote = message[cursor]
+        if quote in "/\\":
             break
+        if quote not in QUOTED_VALUE:
+            cursor += 1
+            continue
+        if cursor and not (message[cursor - 1].isspace() or
+                           message[cursor - 1] in QUOTE_OPEN_AFTER):
+            break
+        path_start = cursor + 1
+        quoted = QUOTED_VALUE[quote].match(message, path_start)
+        if quoted is None:
+            break
+        cursor = quoted.end()
+        boundary = cursor
+        while boundary < len(message) and message[boundary] in QUOTE_CLOSE_PUNCTUATION:
+            boundary += 1
+        if boundary < len(message) and not message[boundary].isspace():
+            break
+        value = message[path_start:cursor - 1]
+        end = comparable_path_prefix_end(value, prefixes, windows, quote)
+        if end is not None:
+            parts.extend((("literal", message[literal_start:path_start]), ("checkout", "")))
+            literal_start = path_start + end
+        cursor = boundary
     parts.append(("literal", message[literal_start:]))
     return tuple(parts)
 

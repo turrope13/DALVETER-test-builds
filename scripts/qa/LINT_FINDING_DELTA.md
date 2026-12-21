@@ -17,11 +17,14 @@ totals or different raw XML digests do not show whether findings changed.
   prefix is stripped; POSIX backslashes stay literal, and only drive-rooted
   Windows input accepts both separator spellings. A leading backslash in a
   POSIX input is considered ambiguous. For message equality, a
-  distinct in-memory token marks that prefix only in a quoted whole path or in
-  the first unquoted path extending to the end of the message. Empty, `.` and
-  `..` components, earlier unquoted paths (including shell paths), and spaces in
-  the unquoted suffix leave the candidate literal rather than guessing. This is
-  a lexical comparison; it does not resolve filesystem links. Message
+  distinct in-memory token marks that prefix only if an unquoted canonical path
+  is the **entire message**, or within an entire quoted path with clear opening
+  and closing boundaries. Unquoted path fragments after prose remain literal,
+  even at the end of a message. Empty, `.` and `..` components, an earlier
+  unquoted slash/backslash, ambiguous quotes and spaces in an unquoted suffix
+  are not guessed. Keeping such text literal can yield a new/removed pair
+  rather than silently retaining a finding. This is lexical; it does not resolve
+  filesystem links. Message
   bodies, location descriptions and absolute paths are never serialized. Line
   moves and rewritten wording conservatively become a new/removed pair.
 - A repeated identical finding counts repeatedly. The parser normalizes the

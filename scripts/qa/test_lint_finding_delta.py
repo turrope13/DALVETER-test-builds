@@ -37,10 +37,53 @@ class LintDeltaTests(unittest.TestCase):
     def group(self, a, b, severity="Warning"):
         return compare(a, b)[0]["groups"][severity]
 
-    def test_strip_distinct_checkout_roots_and_message_references(self):
-        a = issue(BASE + "/" + SAMPLE, message="At " + BASE + "/" + SAMPLE)
-        b = issue(NOW + "/" + SAMPLE, message="At " + NOW + "/" + SAMPLE)
+    def test_whole_message_checkout_paths_match_after_move(self):
+        a = issue(BASE + "/" + SAMPLE, message=BASE + "/" + SAMPLE)
+        b = issue(NOW + "/" + SAMPLE, message=NOW + "/" + SAMPLE)
         self.assertEqual(self.group(report(a), report(b))["retained"], 1)
+
+
+    def test_unquoted_checkout_substrings_after_words_remain_literal(self):
+        for lead in ("At external directory ", "At vendor ", "At "):
+            with self.subTest(lead=lead):
+                a = issue(message=f"{lead}{BASE}/{SAMPLE}")
+                b = issue(message=f"{lead}{NOW}/{SAMPLE}")
+                pub, _ = compare(report(a), report(b))
+                x = pub["groups"]["Warning"]
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+                self.assertEqual(pub["state"], "REVIEW_REQUIRED")
+
+    def test_quoted_path_must_have_a_complete_delimited_value(self):
+        for template in ('At "{root}/{path}"/external', 'At "{root}/{path}"suffix',
+                         'At "{root}/{path}"):/external',
+                         r'At "{root}/{path}\"tail"'):
+            with self.subTest(template=template):
+                a = issue(message=template.format(root=BASE, path=SAMPLE))
+                b = issue(message=template.format(root=NOW, path=SAMPLE))
+                x = self.group(report(a), report(b))
+                self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+
+    def test_quoted_candidate_after_earlier_unquoted_path_stays_literal(self):
+        a = issue(message=f'At /external directory "{BASE}/{SAMPLE}"')
+        b = issue(message=f'At /external directory "{NOW}/{SAMPLE}"')
+        x = self.group(report(a), report(b))
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
+
+    def test_whole_quoted_path_at_a_delimited_boundary_still_matches(self):
+        a = issue(message=f'At ("{BASE}/{SAMPLE}"); check this')
+        b = issue(message=f'At ("{NOW}/{SAMPLE}"); check this')
+        x = self.group(report(a), report(b))
+        self.assertEqual((x["added"], x["removed"], x["retained"]), (0, 0, 1))
+
+    def test_quote_bound_counts_the_whole_path(self):
+        for extra, verdict in ((0, (0, 0, 1)), (1, (1, 1, 0))):
+            with self.subTest(extra=extra):
+                x, y = "/prior", "/after"
+                suffix = "a" * (m.MAX_PATH - len(x) - 1 + extra)
+                a, b = [report(issue(message=f'At "{root}/{suffix}"')) for root in (x, y)]
+                public, _ = m.compare(a, b, x, y, digest(a), digest(b))
+                row = public["groups"]["Warning"]
+                self.assertEqual((row["added"], row["removed"], row["retained"]), verdict)
 
     def test_external_path_substrings_do_not_hide_added_and_removed_duplicates(self):
         for template in ('Path /outside{root}/{path}',
@@ -58,7 +101,7 @@ class LintDeltaTests(unittest.TestCase):
     def test_dot_or_empty_path_components_are_not_checkout_moves(self):
         for suffix in ("../outside/Foo.kt", "src/../../outside/Foo.kt",
                        "app/./Foo.kt", "app//Foo.kt"):
-            for template in ('At "{root}/{suffix}"', "At {root}/{suffix}"):
+            for template in ('At "{root}/{suffix}"', "{root}/{suffix}"):
                 with self.subTest(suffix=suffix, template=template):
                     a = issue(message=template.format(root=BASE, suffix=suffix))
                     b = issue(message=template.format(root=NOW, suffix=suffix))
@@ -99,8 +142,8 @@ class LintDeltaTests(unittest.TestCase):
         self.assertEqual((x["added"], x["removed"], x["retained"]), (0, 0, 1))
 
     def test_literal_checkout_marker_does_not_equal_a_checkout_path(self):
-        a = issue(message=f"At {BASE}/{SAMPLE}")
-        b = issue(message=f"At <checkout>/{SAMPLE}")
+        a = issue(message=f"{BASE}/{SAMPLE}")
+        b = issue(message=f"<checkout>/{SAMPLE}")
         pub, _ = compare(report(a), report(b))
         x = pub["groups"]["Warning"]
         self.assertEqual((x["added"], x["removed"], x["retained"]), (1, 1, 0))
