@@ -13,16 +13,14 @@ from unittest.mock import patch
 class OrderedLintEngineWitness(unittest.TestCase):
     def fixture(self):
         def jar(group, name, byte):
-            module = [group, name, "31.7.3"]
-            return {"module": module, "variant_owner": module, "artifact": name + ".jar",
-                    "variant_attrs": {"org.gradle.usage": ["org.gradle.api.attributes.Usage",
-                                                          ["named", "java-runtime"]]}, "sha256": byte * 64}
+            return {"cache_labels": [group, name, "31.7.3"], "jar": name + "-31.7.3.jar",
+                    "sha256": byte * 64}
 
         task = {"agp_code": {"origin": "instrumented", "sha256": "3" * 64},
                 "version": "31.7.3", "in_process": True, "heap": None,
                 "classpath": [jar("com.android.tools.lint", "lint-gradle", "a"),
                               jar("com.android.tools.lint", "lint", "b")]}
-        return {"schema": "agp-8.7.3-lint-engine-inputs-v1", "status": "ENGINE_ORDERED_INPUTS_OBSERVED",
+        return {"schema": "agp-8.7.3-lint-engine-frozen-files-v2", "status": "ENGINE_FROZEN_FILES_OBSERVED",
                 "tasks": {k: copy.deepcopy(task) for k in sorted(helper["WORKER_TASKS"])}}
 
     @staticmethod
@@ -40,10 +38,10 @@ class OrderedLintEngineWitness(unittest.TestCase):
     def test_artifact_order_is_semantic(self):
         left = self.fixture()
         right = self.fixture()
-        self.assertEqual(self.pair(left, right), "ENGINE_ORDERED_EQUAL")
+        self.assertEqual(self.pair(left, right), "ENGINE_FROZEN_FILES_EQUAL")
         for task in right["tasks"].values():
             task["classpath"].reverse()
-        self.assertEqual(self.pair(left, right), "ENGINE_ORDERED_DIFFERENT")
+        self.assertEqual(self.pair(left, right), "ENGINE_FROZEN_FILES_DIFFERENT")
 
     def test_actual_digest_and_settings_change_comparison(self):
         before = self.fixture()
@@ -57,16 +55,27 @@ class OrderedLintEngineWitness(unittest.TestCase):
                         task["in_process"] = False
                     else:
                         task["agp_code"]["sha256"] = "4" * 64
-                self.assertEqual(self.pair(before, after), "ENGINE_ORDERED_DIFFERENT")
+                self.assertEqual(self.pair(before, after), "ENGINE_FROZEN_FILES_DIFFERENT")
 
     def test_incomplete_cannot_equal(self):
-        record = {"schema": helper["WORKER_SCHEMA"], "status": "ENGINE_ORDERED_INPUTS_INCOMPLETE"}
-        self.assertEqual(self.pair(record, record), "ENGINE_ORDERED_INCOMPLETE")
-        self.assertEqual(self.pair(self.fixture(), record), "ENGINE_ORDERED_INCOMPLETE")
+        record = {"schema": helper["WORKER_SCHEMA"], "status": "ENGINE_FROZEN_FILES_INCOMPLETE"}
+        self.assertEqual(self.pair(record, record), "ENGINE_FROZEN_FILES_INCOMPLETE")
+        self.assertEqual(self.pair(self.fixture(), record), "ENGINE_FROZEN_FILES_INCOMPLETE")
+
+    def test_old_resolution_receipt_and_fabricated_variant_identity_rejected(self):
+        old = self.fixture()
+        old["schema"] = "agp-8.7.3-lint-engine-inputs-v1"
+        with self.assertRaises(ValueError):
+            helper["worker_shape"](self.encoded(old))
+        fabricated = self.fixture()
+        for task in fabricated["tasks"].values():
+            task["classpath"][0]["variant_owner"] = ["group", "artifact", "version"]
+        with self.assertRaises(ValueError):
+            helper["worker_shape"](self.encoded(fabricated))
 
     def test_missing_ambiguous_malformed_or_path_containing_receipt_rejected(self):
         for kind in ("missing task", "distinct same-key loader", "duplicated jar", "missing root",
-                     "artifact path", "wrong engine", "forged raw AGP digest", "numeric boolean"):
+                     "artifact path", "dot cache label", "wrong root jar", "wrong engine", "forged raw AGP digest", "numeric boolean"):
             with self.subTest(kind=kind):
                 payload = self.fixture()
                 task = payload["tasks"][":app:lintReportDebug"]
@@ -79,7 +88,11 @@ class OrderedLintEngineWitness(unittest.TestCase):
                 elif kind == "missing root":
                     task["classpath"].pop(0)
                 elif kind == "artifact path":
-                    task["classpath"][0]["artifact"] = "/private/absolute.jar"
+                    task["classpath"][0]["jar"] = "/private/absolute.jar"
+                elif kind == "dot cache label":
+                    task["classpath"][1]["cache_labels"][0] = ".."
+                elif kind == "wrong root jar":
+                    task["classpath"][0]["jar"] = "incorrect.jar"
                 elif kind == "wrong engine":
                     task["version"] = "31.7.4"
                 elif kind == "forged raw AGP digest":

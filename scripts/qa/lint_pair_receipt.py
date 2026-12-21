@@ -246,12 +246,12 @@ def selected_pair(baseline, current):
         print("DECLARED_SELECTION_INCOMPLETE")
 
 
-WORKER_SCHEMA = "agp-8.7.3-lint-engine-inputs-v1"
+WORKER_SCHEMA = "agp-8.7.3-lint-engine-frozen-files-v2"
 WORKER_LIMIT = 512 * 1024
 WORKER_TASKS = {":app:lintAnalyzeDebug", ":app:lintAnalyzeDebugAndroidTest",
                 ":app:lintAnalyzeDebugUnitTest", ":app:lintReportDebug"}
-ENGINE_OBSERVED = "ENGINE_ORDERED_INPUTS_OBSERVED"
-ENGINE_INCOMPLETE = "ENGINE_ORDERED_INPUTS_INCOMPLETE"
+ENGINE_OBSERVED = "ENGINE_FROZEN_FILES_OBSERVED"
+ENGINE_INCOMPLETE = "ENGINE_FROZEN_FILES_INCOMPLETE"
 
 
 def worker_shape(raw):
@@ -263,12 +263,13 @@ def worker_shape(raw):
         return values
 
     def token(value):
-        return type(value) is str and re.fullmatch(r"[A-Za-z0-9_.+:-]{1,256}", value) is not None
+        return (type(value) is str and value not in (".", "..") and
+                re.fullmatch(r"[A-Za-z0-9_.+-]{1,256}", value) is not None)
 
     def digest(value):
         return type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
-    def module(value):
+    def cache_labels(value):
         return type(value) is list and len(value) == 3 and all(token(x) for x in value)
 
     document = json.loads(raw, object_pairs_hook=unique)
@@ -287,26 +288,21 @@ def worker_shape(raw):
         if code["origin"] == "raw":
             need(code["sha256"] == "abb4f9e92c9838bd9989ba05968ec892189e16e23f42adba2e063843da04070d")
         need(task["version"] == "31.7.3" and type(task["in_process"]) is bool and
-             (heap is None or (type(heap) is str and re.fullmatch(r"[1-9][0-9]{0,8}[kKmMgG]?", heap))))
+             (heap is None or (not task["in_process"] and type(heap) is str and
+                               re.fullmatch(r"[1-9][0-9]{0,8}[kKmMgG]?", heap))))
         need(type(vector) is list and 0 < len(vector) <= 256)
         seen = set()
         root = 0
         for item in vector:
-            need(type(item) is dict and set(item) == {"module", "artifact", "sha256", "variant_owner", "variant_attrs"})
-            need(module(item["module"]) and module(item["variant_owner"]) and
-                 token(item["artifact"]) and digest(item["sha256"]))
-            attrs = item["variant_attrs"]
-            need(type(attrs) is dict and len(attrs) <= 64)
-            for name, binding in attrs.items():
-                need(token(name) and type(binding) is list and len(binding) == 2 and token(binding[0]))
-                value = binding[1]
-                need(type(value) is list and len(value) == 2 and
-                     ((value[0] == "primitive" and type(value[1]) in (bool, int)) or
-                      (value[0] in ("named", "enum", "string") and token(value[1]))))
-            key = tuple(item["module"] + [item["artifact"]])
+            need(type(item) is dict and set(item) == {"cache_labels", "jar", "sha256"})
+            need(cache_labels(item["cache_labels"]) and token(item["jar"]) and
+                 re.fullmatch(r"[A-Za-z0-9_.+-]+[.]jar", item["jar"]) and digest(item["sha256"]))
+            key = tuple(item["cache_labels"] + [item["jar"]])
             need(key not in seen)
             seen.add(key)
-            root += item["module"] == ["com.android.tools.lint", "lint-gradle", "31.7.3"]
+            if item["cache_labels"] == ["com.android.tools.lint", "lint-gradle", "31.7.3"]:
+                need(item["jar"] == "lint-gradle-31.7.3.jar")
+                root += 1
         need(root == 1)
     first = tasks[min(tasks)]
     need(all(task == first for task in tasks.values()))
@@ -332,9 +328,9 @@ def worker_pair(baseline, current):
     b, _ = checked_file(current, WORKER_LIMIT)
     x, y = worker_shape(a), worker_shape(b)
     if x is None or y is None:
-        print("ENGINE_ORDERED_INCOMPLETE")
+        print("ENGINE_FROZEN_FILES_INCOMPLETE")
     else:
-        print("ENGINE_ORDERED_EQUAL" if x == y else "ENGINE_ORDERED_DIFFERENT")
+        print("ENGINE_FROZEN_FILES_EQUAL" if x == y else "ENGINE_FROZEN_FILES_DIFFERENT")
 
 
 def main():

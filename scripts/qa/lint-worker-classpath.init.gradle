@@ -1,10 +1,9 @@
-// Read-only partial witness for the engine inputs passed by pinned AGP 8.7.3.
+// Partial evidence: frozen post-task engine input files, not selected dependency/variant identity.
 import groovy.json.JsonOutput
-import org.gradle.api.Named
 import org.gradle.api.artifacts.Configuration
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-import org.gradle.api.artifacts.component.ModuleComponentSelector
-import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.internal.file.collections.DefaultConfigurableFileCollection
+import org.gradle.api.internal.file.collections.FileCollectionAdapter
+import org.gradle.api.internal.file.collections.ListBackedFileSet
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -14,7 +13,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 
-final String schema = 'agp-8.7.3-lint-engine-inputs-v1'
+final String schema = 'agp-8.7.3-lint-engine-frozen-files-v2'
 final String agpNamespace = 'com.android.build.gradle.internal.lint.'
 final String knownAgp256 = 'abb4f9e92c9838bd9989ba05968ec892189e16e23f42adba2e063843da04070d'
 final def expected = [
@@ -29,26 +28,8 @@ boolean completeGraph = false, fault = false
 
 final def need = { good -> if (!good) throw new IllegalStateException('fixed engine witness rejection') }
 final def token = { obj ->
-    need(obj instanceof String && obj.size() in (1..256) && (obj ==~ /[A-Za-z0-9_.+:-]+/))
+    need(obj instanceof String && obj.size() in (1..256) && obj != '.' && obj != '..' && (obj ==~ /[A-Za-z0-9_.+-]+/))
     obj
-}
-final def moduleId = { id ->
-    need(id instanceof ModuleComponentIdentifier)
-    [token(id.group), token(id.module), token(id.version)]
-}
-final def attrs = { container ->
-    need(container.keySet().size() <= 64)
-    def map = new TreeMap()
-    container.keySet().each { a ->
-        def v = container.getAttribute(a)
-        def value
-        if (v instanceof Named) value = ['named', token(v.name)]
-        else if (v instanceof Enum) value = ['enum', token(v.name())]
-        else if (v instanceof Boolean || v instanceof Integer || v instanceof Long) value = ['primitive', v]
-        else value = ['string', token(v)]
-        need(map.put(token(a.name), [token(a.type.getName()), value]) == null)
-    }
-    map
 }
 final def checkedPath = { File f ->
     Path p = f.toPath().toAbsolutePath().normalize()
@@ -104,67 +85,76 @@ final def agpEvidence = { Class base, Path cache ->
     // We attest the observed instrumented archive, not that every class was loaded from it.
     [origin: 'instrumented', sha256: fingerprint(actual).sha256]
 }
+// Gradle 8.9 DefaultConfigurableFileCollection.calculateFinalizedValue() turns a
+// plain collection into one stock adapter over a ListBackedFileSet containing
+// ImmutableSet<File>. Do not finalize it, visit the configurable collection,
+// read a Configuration's results, or query an ArtifactView. An unfamiliar or
+// still-lazy shape is absence of proof, even after a successful Lint task.
+final def frozenFiles = { classpath ->
+    need(classpath.getClass() == DefaultConfigurableFileCollection)
+    def valueField = DefaultConfigurableFileCollection.getDeclaredField('value')
+    need(valueField.trySetAccessible())
+    Class collector = valueField.get(classpath)?.getClass()
+    need(collector != null && collector.getDeclaringClass() == DefaultConfigurableFileCollection &&
+         collector.getSimpleName() == 'ResolvedItemsCollector')
+    def from = new ArrayList(classpath.getFrom())
+    need(from.size() == 1 && from[0]?.getClass() == FileCollectionAdapter)
+    def backingField = FileCollectionAdapter.getDeclaredField('fileSet')
+    need(backingField.trySetAccessible())
+    def fileSet = backingField.get(from[0])
+    need(fileSet?.getClass() == ListBackedFileSet)
+    // Exact ListBackedFileSet.getFiles() only returns an existing immutable set.
+    def files = fileSet.getFiles()
+    need(files != null && files.size() in (1..256) && files.every { it?.getClass() == File })
+    new ArrayList(files)
+}
 final def snapshot = { task, captured ->
     need(task.lintTool.is(captured.tool) && task.lintTool.classpath.is(captured.classpath))
-    def cfg = captured.configuration
-    // Do not turn observation into a second resolution or seed an absent cache.
-    need(cfg.state == Configuration.State.RESOLVED && task.androidGradlePluginVersion.getOrNull() == '8.7.3')
+    need(task.androidGradlePluginVersion.getOrNull() == '8.7.3')
     def tool = captured.tool
     need(tool.versionKey.getOrNull() == '31.7.3' && tool.runInProcess.getOrNull() instanceof Boolean)
-    def resolution = cfg.incoming.resolutionResult
-    def deps = resolution.allDependencies
-    need(deps.size() in (1..4096) && deps.every { it instanceof ResolvedDependencyResult })
-    def root = resolution.root.dependencies
-    need(root.size() == 1)
-    def direct = root.iterator().next()
-    need(direct instanceof ResolvedDependencyResult && direct.requested instanceof ModuleComponentSelector &&
-         [direct.requested.group, direct.requested.module, direct.requested.version] ==
-             ['com.android.tools.lint','lint-gradle','31.7.3'] &&
-         moduleId(direct.selected.id) == ['com.android.tools.lint','lint-gradle','31.7.3'])
     Path cache = Path.of(System.getenv('GRADLE_USER_HOME'), 'caches', 'modules-2', 'files-2.1').toRealPath()
-    // The pinned worker iterates this very FileCollection; never sort its vector.
-    def ordered = captured.classpath.files.collect { checkedPath(it) }
-    need(ordered.size() in (1..256) && ordered.size() == ordered.toSet().size())
-    def artifacts = cfg.incoming.artifacts
-    need(artifacts.failures.isEmpty() && artifacts.artifacts.size() == ordered.size())
-    def byPath = [:]
-    artifacts.artifacts.each { artifact ->
-        def p = checkedPath(artifact.file)
-        def id = moduleId(artifact.id.componentIdentifier)
+    def ordered = frozenFiles(captured.classpath).collect { checkedPath(it) }
+    need(ordered.size() == ordered.toSet().size())
+    def vector = ordered.collect { p ->
         need(p.startsWith(cache))
         def rel = cache.relativize(p)
-        need(rel.nameCount == 5 && (0..2).every { i -> rel.getName(i).toString() == id[i] })
+        need(rel.nameCount == 5)
+        def labels = (0..2).collect { token(rel.getName(it).toString()) }
+        String jar = token(p.fileName.toString())
+        need(jar ==~ /[A-Za-z0-9_.+-]+[.]jar/)
         def hash = fingerprint(p)
         String address = rel.getName(3).toString()
         need(address ==~ /[1-9a-f][0-9a-f]{0,39}/ && address == hash.storeKey)
-        def entry = [module: id, artifact: token(p.fileName.toString()), sha256: hash.sha256,
-                     variant_owner: moduleId(artifact.variant.owner), variant_attrs: attrs(artifact.variant.attributes)]
-        need(byPath.put(p, entry) == null)
+        [cache_labels: labels, jar: jar, sha256: hash.sha256]
     }
-    need(byPath.keySet() == ordered.toSet())
-    def vector = ordered.collect { byPath[it] }
-    need(vector.count { it.module == ['com.android.tools.lint','lint-gradle','31.7.3'] } == 1)
-    def heap = tool.workerHeapSize.getOrNull()
+    need(vector.collect { it.cache_labels + [it.jar] }.toSet().size() == vector.size())
+    def rootFiles = vector.findAll { it.cache_labels == ['com.android.tools.lint','lint-gradle','31.7.3'] }
+    need(rootFiles.size() == 1 && rootFiles[0].jar == 'lint-gradle-31.7.3.jar')
+    boolean inProcess = tool.runInProcess.get()
+    def heap = inProcess ? null : tool.workerHeapSize.getOrNull()
     need(heap == null || (heap instanceof String && heap ==~ /[1-9][0-9]{0,8}[kKmMgG]?/))
-    [agp_code: agpEvidence(captured.base, cache), version: '31.7.3', in_process: tool.runInProcess.get(),
+    [agp_code: agpEvidence(captured.base, cache), version: '31.7.3', in_process: inProcess,
      heap: heap, classpath: vector]
 }
 
 gradle.taskGraph.whenReady { graph ->
     try {
-        need(gradle.startParameter.offline && gradle.startParameter.taskNames == [':app:lintDebug'])
+        need(gradle.gradleVersion == '8.9' && gradle.startParameter.offline &&
+             gradle.startParameter.taskNames == [':app:lintDebug'])
         graph.allTasks.findAll { expected.containsKey(it.path) }.each { task ->
             Class base = task.class
             while (base != null && base.name != agpNamespace + expected[task.path]) base = base.superclass
             need(base != null)
             def tool = task.lintTool
             def classpath = tool.classpath
-            // Public getFrom() is live. Snapshot source identity before a normal input read finalizes it.
+            need(classpath?.getClass() == DefaultConfigurableFileCollection)
+            // Public getFrom() is live. Confirm the original AGP source without resolving it.
             def from = new ArrayList(classpath.getFrom())
             need(from.size() == 1 && from[0] instanceof Configuration)
             def cfg = from[0]
             need(cfg.canBeResolved && !cfg.canBeConsumed && cfg.transitive)
-            need(sources.put(task.path, [base: base, tool: tool, classpath: classpath, configuration: cfg]) == null)
+            need(sources.put(task.path, [base: base, tool: tool, classpath: classpath]) == null)
         }
         completeGraph = sources.keySet() == expected.keySet()
     } catch (Exception rejected) {
@@ -183,12 +173,12 @@ gradle.taskGraph.afterTask { task, state ->
     }
     if (task.path == ':app:lintDebug') {
         try {
-            // The release cache key is a version, not a byte digest. Ambiguous per-task
-            // vectors cannot prove which cached loader actually served the work.
+            // A release loader key is a version, not a content digest. Report only if
+            // each executed task has the same frozen inputs; do not attest class loading.
             def completed = !fault && completeGraph && records.keySet() == expected.keySet() &&
                             records.values().toSet().size() == 1
-            def receipt = completed ? [schema: schema, status: 'ENGINE_ORDERED_INPUTS_OBSERVED', tasks: records] :
-                                      [schema: schema, status: 'ENGINE_ORDERED_INPUTS_INCOMPLETE']
+            def receipt = completed ? [schema: schema, status: 'ENGINE_FROZEN_FILES_OBSERVED', tasks: records] :
+                                      [schema: schema, status: 'ENGINE_FROZEN_FILES_INCOMPLETE']
             byte[] raw = (JsonOutput.toJson(receipt) + '\n').getBytes(StandardCharsets.UTF_8)
             need(raw.length <= 512 * 1024)
             Path p = Path.of(System.getenv('DV_TZ03_WORKER_PATH'))

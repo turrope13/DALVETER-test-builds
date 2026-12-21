@@ -210,7 +210,7 @@ run_arm() {
     sudo -n "${py[@]}" absent "$src"
     sudo -n "${worker[@]}" /bin/sh -eu -c '
         for p; do test ! -e "$p"; test ! -L "$p"; done
-    ' sh "$area/selected.json" "$area/engine-inputs.json"
+    ' sh "$area/engine-inputs.json"
     sudo -n "${py[@]}" cache "$cache" >"$shadow.cache-before"
     if [[ "$arm" == current ]]; then cmp -s "$vault/baseline.cache-before" "$shadow.cache-before"; fi
 
@@ -232,8 +232,8 @@ run_arm() {
         umask 077
         printf "%s\n" DV_TZ03_LOOPBACK_ONLY
         exec "$@"
-      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "DV_TZ03_SELECTED_PATH=$area/selected.json" "DV_TZ03_WORKER_PATH=$area/engine-inputs.json" \
-      "$w/gradle-8.9/bin/gradle" --offline "${args[@]}" -I "$w/lint-selected-graph.init.gradle" \
+      ' sh "${worker[@]}" "${shared[@]}" DV_LINT_MODE=runtime "DV_TZ03_WORKER_PATH=$area/engine-inputs.json" \
+      "$w/gradle-8.9/bin/gradle" --offline "${args[@]}" \
       -I "$w/lint-worker-classpath.init.gradle" :app:lintDebug </dev/null >"$log" 2>&1 || rc=$?
     ended=$(/usr/bin/python3 -I -c 'import time;print(time.time_ns())')
     waitlint=$((SECONDS-tick))
@@ -252,7 +252,6 @@ run_arm() {
     digest=$("${py[@]}" attest "$shadow.xml" "$log" "$rc")
     [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
     printf '%s\n' "$digest" >"$shadow.sha256"
-    (set -o noclobber; sudo -n "${py[@]}" selected-copy "$area/selected.json" "$started" "$ended" >"$shadow.selected")
     (set -o noclobber; sudo -n "${py[@]}" worker-copy "$area/engine-inputs.json" "$started" "$ended" >"$shadow.engine")
     case "$arm" in
       baseline) printf -v arm_base 'tz03_arm=baseline sha=%s tree=%s warm_seconds=%d offline_seconds=%d gradle_exit=%d report_sha256=%s' "$source" "$tree" "$waitwarm" "$waitlint" "$rc" "$digest" ;;
@@ -269,17 +268,12 @@ run_arm() {
 run_arm baseline "$baseline" "$baseline_tree" dvltbase
 run_arm current "$current" "$current_tree" dvltcur
 arm=pair
-stage=selected_comparability
-selection=$("${py[@]}" selected-pair "$vault/baseline.selected" "$vault/current.selected")
-case "$selection" in
-    DECLARED_SELECTION_EQUAL|DECLARED_SELECTION_DIFFERENT|DECLARED_SELECTION_INCOMPLETE) ;;
-    *) exit 2 ;;
-esac
+stage=frozen_engine_observation
 engine=$("${py[@]}" worker-pair "$vault/baseline.engine" "$vault/current.engine")
 case "$engine" in
-    ENGINE_ORDERED_EQUAL|ENGINE_ORDERED_DIFFERENT|ENGINE_ORDERED_INCOMPLETE) ;;
+    ENGINE_FROZEN_FILES_EQUAL|ENGINE_FROZEN_FILES_DIFFERENT|ENGINE_FROZEN_FILES_INCOMPLETE) ;;
     *) exit 2 ;;
 esac
-# The engine input vector does not attest AGP's transformed analysis-model views.
-printf -v result 'tz03_lint=BLOCKED coverage=PARTIAL_PUBLIC_VARIANT_CONFIGURATIONS selected=%s worker=%s inventory=EXACT_MATCH comparator=NOT_RUN' "$selection" "$engine"
+# Frozen file vectors do not attest selected identities, actual class loading, or AGP's transformed model views.
+printf -v result 'tz03_lint=BLOCKED coverage=PARTIAL_FROZEN_ENGINE_FILES selected=NOT_OBSERVED worker=%s inventory=EXACT_MATCH comparator=NOT_RUN' "$engine"
 exit 2
