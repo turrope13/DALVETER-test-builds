@@ -9,7 +9,6 @@ jobs:
     # HOLD. This fake-provider cache-consent controller does not cover the weather GPS foreground regression.
     # Independent review and a distinct future first-create activation are required.
     if: >-
-      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
