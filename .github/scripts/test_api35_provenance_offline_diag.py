@@ -181,22 +181,101 @@ observe_adb() {
         decode = adb_bytes["classify"]
         for state, expected in ((b"disabled", "DISABLED"), (b"enabled", "ENABLED"),
                                 (b"enabling", "ENABLING"), (b"disabling", "DISABLING"),
-                                (b"unknown state", "UNKNOWN"), (b"[invalid state]", "UNKNOWN")):
+                                (b"unknown state", "PARSE_WARDEN_STATE_VALUE"),
+                                 (b"[invalid state]", "PARSE_WARDEN_STATE_VALUE")):
             with self.subTest(state=state):
                 self.assertEqual(decode("wifi_runtime", self.warden_state(state)), expected)
-        for malformed in (
-            b"Wifi is disabled\nWifi scanning is always available\n",  # cmd wifi status substitute
-            b"Wi-Fi is disabled\n",
-            self.warden_state(b"disa\rbled"),
-            self.warden_state(b"dis\x00abled"),
-            self.warden_state(b"disabled") + b"Wi-Fi is enabled\n",
-            self.warden_state(b"disabled").replace(b"Dump of WifiActiveModeWarden", b"Dump of ActiveModeWarden"),
-            self.warden_state(b"disabled").replace(b"Current wifi mode: SyntheticState", b"Missing mode"),
-            self.warden_state(b"disabled").replace(b"Wi-Fi is disabled", b"Wi-Fi is disabled "),
-            self.warden_state(b"disabled") + self.warden_state(b"disabled"),
+        for malformed, expected in (
+            (b"Wifi is disabled\nWifi scanning is always available\n", "PARSE_WARDEN_ANCHOR"),  # cmd wifi status substitute
+            (b"Wi-Fi is disabled\n", "PARSE_WARDEN_ANCHOR"),
+            (self.warden_state(b"disa\rbled"), "PARSE_NONPRINTABLE"),
+            (self.warden_state(b"dis\x00abled"), "PARSE_NONPRINTABLE"),
+            (self.warden_state(b"disabled") + b"Wi-Fi is enabled\n", "PARSE_WARDEN_STATE_COUNT"),
+            (self.warden_state(b"disabled").replace(b"Dump of WifiActiveModeWarden", b"Dump of ActiveModeWarden"),
+             "PARSE_WARDEN_ANCHOR"),
+            (self.warden_state(b"disabled").replace(b"Current wifi mode: SyntheticState", b"Missing mode"),
+             "PARSE_WARDEN_MODE"),
+            (self.warden_state(b"disabled").replace(b"Wi-Fi is disabled", b"Wi-Fi is disabled "), "PARSE_WARDEN_STATE_VALUE"),
+            (self.warden_state(b"disabled") + self.warden_state(b"disabled"), "PARSE_WARDEN_ANCHOR"),
         ):
-            with self.subTest(malformed=malformed[:50]):
-                self.assertEqual(decode("wifi_runtime", malformed), "UNKNOWN")
+            with self.subTest(expected=expected):
+                self.assertEqual(decode("wifi_runtime", malformed), expected)
+
+
+    def test_runtime_parse_reports_framing_encoding_and_only_fixed_control_categories(self):
+        decode = adb_bytes["classify"]
+        disabled = self.warden_state(b"disabled")
+        for cause, raw in (
+            ("PARSE_FRAME", b""),
+            ("PARSE_FRAME", disabled[:-1]),
+            ("PARSE_UTF8", disabled + b"\xff\n"),
+            ("PARSE_TAB_ONLY", disabled + b"PRIVATE\tPAYLOAD\n"),
+            ("PARSE_NONPRINTABLE", disabled + b"PRIVATE\tPAYLOAD\x00\n"),
+            ("PARSE_NONPRINTABLE", disabled + b"PRIVATE\rPAYLOAD\n"),
+            ("PARSE_NONPRINTABLE", disabled + b"PRIVATE\x0bPAYLOAD\n"),
+        ):
+            with self.subTest(cause=cause):
+                self.assertEqual(decode("wifi_runtime", raw), cause)
+        default = b"Active default network: none\nPRIVATE\tPAYLOAD\n"
+        self.assertEqual(decode("default", default), "OFFLINE_POLL_DEFAULT_UNKNOWN")
+        for kind, raw in (("wifi", b"0\t\n"), ("airplane", b"\t1\n")):
+            self.assertEqual(decode(kind, raw), "UNKNOWN")
+
+    def test_runtime_parse_reports_exact_warden_milestone_without_relaxing_grammar(self):
+        decode = adb_bytes["classify"]
+        disabled = self.warden_state(b"disabled")
+        for cause, raw in (
+            ("PARSE_WARDEN_ANCHOR", disabled.replace(b"Dump of WifiActiveModeWarden", b"Wrong anchor")),
+            ("PARSE_WARDEN_ANCHOR", disabled.replace(b"Dump of WifiActiveModeWarden", b" Dump of WifiActiveModeWarden")),
+            ("PARSE_WARDEN_ANCHOR", b"Dump of WifiActiveModeWarden\n" + disabled),
+            ("PARSE_WARDEN_STATE_COUNT", disabled.replace(b"Wi-Fi is disabled", b"No state")),
+            ("PARSE_WARDEN_STATE_COUNT", disabled + b"Wi-Fi is enabled\n"),
+            ("PARSE_WARDEN_POSITION", disabled.replace(b"Wi-Fi is disabled", b"Extra private line\nWi-Fi is disabled")),
+            ("PARSE_WARDEN_MODE", disabled.replace(b"Current wifi mode: SyntheticState", b"Wrong mode")),
+            ("PARSE_WARDEN_MANAGERS", disabled.replace(b"NumActiveModeManagers: 0", b"Missing count")),
+            ("PARSE_WARDEN_MANAGERS", disabled.split(b"NumActiveModeManagers:")[0]),
+            ("PARSE_WARDEN_STATE_VALUE", self.warden_state(b"unknown state")),
+            ("PARSE_WARDEN_STATE_VALUE", self.warden_state(b"disabled ")),
+        ):
+            with self.subTest(cause=cause):
+                self.assertEqual(decode("wifi_runtime", raw), cause)
+        self.assertEqual(decode("wifi_runtime", disabled), "DISABLED")
+
+    def test_runtime_parse_enum_is_blocked_on_guest_and_host_and_never_accepted_as_route(self):
+        causes = (
+            "PARSE_FRAME", "PARSE_UTF8", "PARSE_TAB_ONLY", "PARSE_NONPRINTABLE",
+            "PARSE_WARDEN_ANCHOR", "PARSE_WARDEN_STATE_COUNT", "PARSE_WARDEN_POSITION",
+            "PARSE_WARDEN_MODE", "PARSE_WARDEN_MANAGERS", "PARSE_WARDEN_STATE_VALUE",
+        )
+        stub = r'''
+poll_d() {
+  case "$2" in
+    airplane) echo 1 ;;
+    wifi) echo 0 ;;
+    wifi_runtime) printf '%s\n' "$fixture_runtime" ;;
+    default) echo OFFLINE_WITNESSED ;;
+    *) return 95 ;;
+  esac
+}
+sleep() { SECONDS=$deadline; }
+'''
+        marker = b"AVD_BOOT_IDENTITY_OBSERVED\n"
+        code = "OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN"
+        unknown = (False, "EVIDENCE_UNAVAILABLE", None, None)
+        for cause in (*causes, "PARSE_PRIVATE_SENTINEL"):
+            with self.subTest(cause=cause):
+                expected = cause if cause in causes else "UNKNOWN"
+                observed = run_guest(stub, 'fixture_runtime=$1; offline BEFORE_FINGERPRINT', cause)
+                self.assertEqual((observed.returncode, observed.stdout, observed.stderr),
+                                 (2, f"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:{expected}:NONE\n{code}\n", ""))
+                self.assertEqual(classify(2, marker + observed.stdout.encode()),
+                                 (True, code, None, f"BEFORE_FINGERPRINT DISABLED {expected} NONE"))
+                self.assertEqual(classify(0, marker + observed.stdout.encode()), unknown)
+                spoofed = f"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:DISABLED:{cause}\n{code}\n"
+                self.assertEqual(classify(2, marker + spoofed.encode()), unknown)
+                if cause not in causes:
+                    invalid = f"WIFI_SAMPLE_V1:BEFORE_FINGERPRINT:DISABLED:{cause}:NONE\n{code}\n"
+                    self.assertEqual(classify(2, marker + invalid.encode()), unknown)
 
     def test_android15_timeout_footer_rejects_both_successful_command_prefixes(self):
         for kind, service, prefix in (
@@ -270,8 +349,8 @@ observe_adb() {
                        b"NotNumActiveModeManagers: 0"):
             with self.subTest(marker=marker):
                 self.assertEqual(decode("wifi_runtime", disabled.replace(b"NumActiveModeManagers: 0", marker)),
-                                 "UNKNOWN")
-        self.assertEqual(decode("wifi_runtime", disabled + b"Wi-Fi is enabled\n"), "UNKNOWN")
+                                 "PARSE_WARDEN_MANAGERS")
+        self.assertEqual(decode("wifi_runtime", disabled + b"Wi-Fi is enabled\n"), "PARSE_WARDEN_STATE_COUNT")
         self.assertEqual(decode("default", b"Active default network: none\nActive default network: 42\n"),
                          "OFFLINE_POLL_DEFAULT_UNKNOWN")
 

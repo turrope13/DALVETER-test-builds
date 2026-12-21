@@ -2,21 +2,22 @@
 name: P0 held Android 35 AOSP hardware-accelerated guest provenance
 on:
   push:
-    branches: [p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1]
+    branches: [p0-api35-aosp35-050aa607-20261221-runtimeparse-held1]
 permissions: {}
 concurrency:
-  group: p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1
+  group: p0-api35-aosp35-050aa607-20261221-runtimeparse-held1
   cancel-in-progress: false
 jobs:
   provenance:
     if: >-
+      false &&
       github.event_name == 'push' &&
       github.repository == 'turrope13/DALVETER-test-builds' &&
       github.repository_id == '1503109573' &&
       toJSON(github.event.repository.private) == 'false' &&
       github.event.repository.id == 1503109573 &&
       github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
-      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1' &&
+      github.ref == 'refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1' &&
       github.event.ref == github.ref &&
       toJSON(github.event.created) == 'true' &&
       toJSON(github.event.deleted) == 'false' &&
@@ -25,7 +26,7 @@ jobs:
       github.event.after == github.sha &&
       github.run_attempt == '1' &&
       github.workflow_sha == github.sha &&
-      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -39,8 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           reject() { echo 'archive_status=NOT_ESTABLISHED provenance=BLOCKED code=RUNNER_PROVENANCE'; exit 2; }
-          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
-          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-dumpreadcause-held1'
+          approved_ref='refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-api35-aosp35-050aa607-provenance-held.yml@refs/heads/p0-api35-aosp35-050aa607-20261221-runtimeparse-held1'
           [[ "${RUNNER_DEBUG:-0}" != 1 && "${RUNNER_ENVIRONMENT:-}" == github-hosted &&
              "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 &&
              "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds &&
@@ -841,14 +842,20 @@ jobs:
           
           def classify(kind, data):
               unknown = "OFFLINE_POLL_DEFAULT_UNKNOWN" if kind == "default" else "UNKNOWN"
+              wifi = kind == "wifi_runtime"
               if not data or len(data) >= LIMITS[kind] or not data.endswith(b"\n"):
-                  return unknown
+                  return "PARSE_FRAME" if wifi else unknown
               try:
                   lines = [row.removesuffix(b"\r").decode("utf-8") for row in data[:-1].split(b"\n")]
               except UnicodeError:
-                  return unknown
-              if any(row and not row.isprintable() for row in lines):
-                  return unknown
+                  return "PARSE_UTF8" if wifi else unknown
+              bad_lines = [row for row in lines if row and not row.isprintable()]
+              if bad_lines:
+                  if not wifi:
+                      return unknown
+                  # Keep rejecting these bytes. HT-only is a character class, not proof the Warden block is valid.
+                  return ("PARSE_TAB_ONLY" if all(c == "\t" or c.isprintable() for row in bad_lines for c in row)
+                          else "PARSE_NONPRINTABLE")
               # Android 15 dumpsys.cpp reports TIMED_OUT in stdout and can still return 0.
               # Reserve this banner prefix even if spacing or the rest of the line is incomplete.
               if kind in DUMP_KINDS and any(
@@ -863,16 +870,21 @@ jobs:
                   # is intentionally not used, because it labels every non-ENABLED enum as "disabled".
                   heads = [i for i, row in enumerate(lines) if row.strip() == "Dump of WifiActiveModeWarden"]
                   states = [i for i, row in enumerate(lines) if row.lstrip().startswith("Wi-Fi is ")]
-                  if (len(heads) != 1 or len(states) != 1 or states[0] != heads[0] + 2
-                          or lines[heads[0]] != "Dump of WifiActiveModeWarden"
-                          or not re.fullmatch(r"Current wifi mode: .+", lines[heads[0] + 1])
-                          # Structural Android 15 Warden sentinel only; scan-only managers may exist.
-                          or states[0] + 1 >= len(lines)
-                          or not re.fullmatch(r"NumActiveModeManagers: [0-9]+", lines[states[0] + 1])):
-                      return unknown
+                  if len(heads) != 1 or lines[heads[0]] != "Dump of WifiActiveModeWarden":
+                      return "PARSE_WARDEN_ANCHOR"
+                  if len(states) != 1:
+                      return "PARSE_WARDEN_STATE_COUNT"
+                  if states[0] != heads[0] + 2:
+                      return "PARSE_WARDEN_POSITION"
+                  if not re.fullmatch(r"Current wifi mode: .+", lines[heads[0] + 1]):
+                      return "PARSE_WARDEN_MODE"
+                  # Structural Android 15 Warden sentinel only; scan-only managers may exist.
+                  if states[0] + 1 >= len(lines) or not re.fullmatch(
+                          r"NumActiveModeManagers: [0-9]+", lines[states[0] + 1]):
+                      return "PARSE_WARDEN_MANAGERS"
                   return {"Wi-Fi is disabled": "DISABLED", "Wi-Fi is enabled": "ENABLED",
                           "Wi-Fi is enabling": "ENABLING", "Wi-Fi is disabling": "DISABLING"}.get(
-                              lines[states[0]], unknown)
+                              lines[states[0]], "PARSE_WARDEN_STATE_VALUE")
               if kind == "default":
                   rows = [row for row in lines if re.match(r"^ *Active default network *:", row)]
                   if len(rows) == 1 and re.fullmatch(r" *Active default network: none *", rows[0]):
@@ -1050,7 +1062,9 @@ jobs:
             fi
             if value=$(poll_d "$deadline" wifi_runtime shell dumpsys wifi); then
               case "$value" in
-                DISABLED|ENABLED|ENABLING|DISABLING) runtime=$value ;;
+                DISABLED|ENABLED|ENABLING|DISABLING|\
+                PARSE_FRAME|PARSE_UTF8|PARSE_TAB_ONLY|PARSE_NONPRINTABLE|PARSE_WARDEN_ANCHOR|\
+                PARSE_WARDEN_STATE_COUNT|PARSE_WARDEN_POSITION|PARSE_WARDEN_MODE|PARSE_WARDEN_MANAGERS|PARSE_WARDEN_STATE_VALUE) runtime=$value ;;
                 DUMP_INCOMPLETE) runtime=INCOMPLETE ;;
                 *) runtime=UNKNOWN ;;
               esac
@@ -1078,7 +1092,9 @@ jobs:
               DISABLED:INCOMPLETE:*) reason=OFFLINE_POLL_WIFI_RUNTIME_INCOMPLETE ;;
               DISABLED:ENABLED:*) reason=OFFLINE_POLL_WIFI_RUNTIME_ENABLED ;;
               DISABLED:ENABLING:*|DISABLED:DISABLING:*) reason=OFFLINE_POLL_WIFI_RUNTIME_TRANSITION ;;
-              DISABLED:UNKNOWN:*) reason=OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN ;;
+              DISABLED:UNKNOWN:*|DISABLED:PARSE_FRAME:*|DISABLED:PARSE_UTF8:*|DISABLED:PARSE_TAB_ONLY:*|DISABLED:PARSE_NONPRINTABLE:*|\
+              DISABLED:PARSE_WARDEN_ANCHOR:*|DISABLED:PARSE_WARDEN_STATE_COUNT:*|DISABLED:PARSE_WARDEN_POSITION:*|\
+              DISABLED:PARSE_WARDEN_MODE:*|DISABLED:PARSE_WARDEN_MANAGERS:*|DISABLED:PARSE_WARDEN_STATE_VALUE:*) reason=OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN ;;
               DISABLED:DISABLED:READ_FAILED|DISABLED:DISABLED:COMMAND_EXIT|DISABLED:DISABLED:COMMAND_TIMEOUT_OR_KILLED|\
               DISABLED:DISABLED:STDERR_PRESENT|DISABLED:DISABLED:OUTPUT_LIMIT|DISABLED:DISABLED:LOCAL_CAPTURE_ERROR|\
               DISABLED:DISABLED:BUDGET_EXHAUSTED) reason=OFFLINE_POLL_DEFAULT_READ ;;
@@ -1163,7 +1179,13 @@ jobs:
           SETTINGS = {b"DISABLED", b"ENABLED", b"APM_OVERRIDE", b"APM_DISABLED", b"UNKNOWN", b"READ_FAILED"}
           READ_CAUSES = {b"READ_FAILED", b"COMMAND_EXIT", b"COMMAND_TIMEOUT_OR_KILLED", b"STDERR_PRESENT",
                          b"OUTPUT_LIMIT", b"LOCAL_CAPTURE_ERROR", b"BUDGET_EXHAUSTED"}
-          RUNTIMES = {b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"INCOMPLETE"} | READ_CAUSES
+          WIFI_PARSE_CAUSES = {
+              b"PARSE_FRAME", b"PARSE_UTF8", b"PARSE_TAB_ONLY", b"PARSE_NONPRINTABLE",
+              b"PARSE_WARDEN_ANCHOR", b"PARSE_WARDEN_STATE_COUNT", b"PARSE_WARDEN_POSITION",
+              b"PARSE_WARDEN_MODE", b"PARSE_WARDEN_MANAGERS", b"PARSE_WARDEN_STATE_VALUE",
+          }
+          RUNTIMES = ({b"DISABLED", b"ENABLED", b"ENABLING", b"DISABLING", b"UNKNOWN", b"INCOMPLETE"}
+                      | READ_CAUSES | WIFI_PARSE_CAUSES)
           DEFAULTS = {b"NONE", b"PRESENT", b"UNKNOWN", b"INCOMPLETE"} | READ_CAUSES
           
           def wifi_sample_reason(setting, runtime, route):
@@ -1175,6 +1197,8 @@ jobs:
                   return {b"UNKNOWN": b"OFFLINE_POLL_WIFI_UNKNOWN", b"READ_FAILED": b"OFFLINE_POLL_WIFI_READ"}[setting]
               if runtime in READ_CAUSES:
                   return b"OFFLINE_POLL_WIFI_RUNTIME_READ"
+              if runtime in WIFI_PARSE_CAUSES:
+                  return b"OFFLINE_POLL_WIFI_RUNTIME_UNKNOWN"
               if runtime != b"DISABLED":
                   return {
                       b"ENABLED": b"OFFLINE_POLL_WIFI_RUNTIME_ENABLED",
@@ -1280,12 +1304,13 @@ jobs:
             if [[ "$verified" != VERIFIED || "$guest_boot" == NOT_ESTABLISHED || ! "$fingerprint" =~ ^[0-9a-f]{64}$ ]]; then reason=EVIDENCE_UNAVAILABLE; fi
           fi
           wifi_sample=0
+          wifi_runtime_enum='^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED|INCOMPLETE|COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR|BUDGET_EXHAUSTED|PARSE_FRAME|PARSE_UTF8|PARSE_TAB_ONLY|PARSE_NONPRINTABLE|PARSE_WARDEN_ANCHOR|PARSE_WARDEN_STATE_COUNT|PARSE_WARDEN_POSITION|PARSE_WARDEN_MODE|PARSE_WARDEN_MANAGERS|PARSE_WARDEN_STATE_VALUE)$'
           if [[ "$verified" == VERIFIED && "$guest_boot" == BOOT_COMPLETE_API35_X86_64_QEMU_USER0 &&
                 -f "$w/guest-wifi-sample" && ! -L "$w/guest-wifi-sample" ]]; then
             if read -r sample_phase sample_setting sample_runtime sample_default sample_extra <"$w/guest-wifi-sample" &&
                [[ "$sample_phase" =~ ^(BEFORE_FINGERPRINT|AFTER_FINGERPRINT)$ &&
                   "$sample_setting" =~ ^(DISABLED|ENABLED|APM_OVERRIDE|APM_DISABLED|UNKNOWN|READ_FAILED)$ &&
-                  "$sample_runtime" =~ ^(DISABLED|ENABLED|ENABLING|DISABLING|UNKNOWN|READ_FAILED|INCOMPLETE|COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR|BUDGET_EXHAUSTED)$ &&
+                  "$sample_runtime" =~ $wifi_runtime_enum &&
                   "$sample_default" =~ ^(NONE|PRESENT|UNKNOWN|READ_FAILED|INCOMPLETE|COMMAND_EXIT|COMMAND_TIMEOUT_OR_KILLED|STDERR_PRESENT|OUTPUT_LIMIT|LOCAL_CAPTURE_ERROR|BUDGET_EXHAUSTED)$ && -z "$sample_extra" ]]; then
               wifi_sample=1
             fi
