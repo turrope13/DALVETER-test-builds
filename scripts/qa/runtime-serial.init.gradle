@@ -1,0 +1,53 @@
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.junit.JUnitOptions
+
+def exact = ':app:testDebugUnitTest'
+def sdkDir = System.getenv('DV_ROBOLECTRIC_DIR')
+gradle.projectsEvaluated {
+    def t = gradle.rootProject.project(':app').tasks.named('testDebugUnitTest', Test).get()
+    t.failFast = false
+    t.ignoreFailures = false
+    t.maxParallelForks = 1
+    t.forkEvery = 32L
+    t.systemProperty('robolectric.offline', 'true')
+    t.systemProperty('robolectric.dependency.dir', sdkDir)
+    t.testLogging.showStandardStreams = false
+    def xml = t.reports.junitXml
+    xml.required.set(true)
+    xml.outputPerTestCase = false
+    xml.mergeReruns.set(false)
+    xml.includeSystemOutLog.set(false)
+    xml.includeSystemErrLog.set(false)
+}
+def gate = { t ->
+    def x = t.reports.junitXml
+    if (!gradle.startParameter.offline || gradle.startParameter.dryRun ||
+        t.dryRun.get() || t.failFast || t.ignoreFailures || t.maxParallelForks != 1 ||
+        t.forkEvery != 32L || !t.enabled || t.testLogging.showStandardStreams ||
+        !(t.options instanceof JUnitOptions) || t.project.plugins.hasPlugin('org.gradle.test-retry') ||
+        t.filter.includePatterns || t.filter.excludePatterns || t.filter.commandLineIncludePatterns ||
+        t.options.includeCategories || t.options.excludeCategories || t.includes || t.excludes ||
+        t.systemProperties['robolectric.offline'] != 'true' || !sdkDir ||
+        t.systemProperties['robolectric.dependency.dir'] != sdkDir ||
+        !x.required.get() || x.outputPerTestCase || x.mergeReruns.get() ||
+        x.includeSystemOutLog.get() || x.includeSystemErrLog.get()) {
+        throw new GradleException('DALVETER runtime configuration rejected')
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    def tests = graph.allTasks.findAll { it instanceof Test }
+    if (tests*.path != [exact]) throw new GradleException('DALVETER runtime graph rejected')
+    gate(tests[0])
+}
+gradle.taskGraph.beforeTask { t ->
+    if (t.path == exact) {
+        gate(t)
+        println('DV_RUNTIME_V1_BEGIN')
+    }
+}
+gradle.taskGraph.afterTask { t, state ->
+    if (t.path == exact && state.executed && !state.skipped && !state.upToDate &&
+        !state.noSource && (state.didWork || state.failure != null)) {
+        println(state.failure == null ? 'DV_RUNTIME_V1_END_OK' : 'DV_RUNTIME_V1_END_FAILED')
+    }
+}
