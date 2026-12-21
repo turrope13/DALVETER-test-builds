@@ -1,0 +1,101 @@
+# Draft only. A different, separately reviewed commit is required to activate.
+name: P0 DALVETER exact Gear merge and write receipts (held)
+on:
+  push:
+    # First creation only. Never delete/recreate or reuse this name.
+    branches: [p0-gear6-c4e50f01-20261221-push-held1]
+permissions: {}
+concurrency:
+  group: dalveter-gear6-c4e50f01-20261221-push-held1
+  cancel-in-progress: false
+jobs:
+  gear6:
+    if: >-
+      false &&
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      toJSON(github.event.repository.private) == 'false' &&
+      github.ref == 'refs/heads/p0-gear6-c4e50f01-20261221-push-held1' &&
+      github.event.ref == 'refs/heads/p0-gear6-c4e50f01-20261221-push-held1' &&
+      github.event.created == true &&
+      toJSON(github.event.created) == 'true' &&
+      github.event.deleted == false &&
+      toJSON(github.event.deleted) == 'false' &&
+      github.event.forced == false &&
+      toJSON(github.event.forced) == 'false' &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1' &&
+      github.event.repository.id == 1503109573 &&
+      github.event.repository.full_name == 'turrope13/DALVETER-test-builds' &&
+      github.workflow_sha == github.sha &&
+      github.workflow_ref == 'turrope13/DALVETER-test-builds/.github/workflows/p0-gear6-c4e50f01-held.yml@refs/heads/p0-gear6-c4e50f01-20261221-push-held1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Verify the fixed controller and execute six internal Gear checks
+        shell: bash
+        env:
+          CONTROLLER_SHA: ${{ github.workflow_sha }}
+          CONTROLLER_WORKFLOW_REF: ${{ github.workflow_ref }}
+          EXPECTED_PUBLIC: ${{ toJSON(github.event.repository.private) }}
+          CONTROLLER_REPO_ID: ${{ github.repository_id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == turrope13/DALVETER-test-builds && "$CONTROLLER_REPO_ID" == 1503109573 && "$EXPECTED_PUBLIC" == false ]]
+          approved_ref='refs/heads/p0-gear6-c4e50f01-20261221-push-held1'
+          approved_workflow='turrope13/DALVETER-test-builds/.github/workflows/p0-gear6-c4e50f01-held.yml@refs/heads/p0-gear6-c4e50f01-20261221-push-held1'
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == "$approved_ref" && "$CONTROLLER_WORKFLOW_REF" == "$approved_workflow" ]]
+          [[ "$CONTROLLER_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROLLER_SHA" == "$GITHUB_SHA" ]]
+          # Validate the original typed push payload, not shell-coerced booleans.
+          /usr/bin/python3 -I - "$GITHUB_EVENT_PATH" "$approved_ref" "$CONTROLLER_SHA" <<'PROVENANCE'
+          import json, sys
+
+          try:
+              with open(sys.argv[1], encoding="utf-8") as stream:
+                  event = json.load(stream)
+          except (OSError, UnicodeError, ValueError):
+              raise SystemExit("gear6_provenance=REJECTED") from None
+          repository = event.get("repository") if isinstance(event, dict) else None
+          if not (
+              isinstance(repository, dict)
+              and type(repository.get("id")) is int
+              and repository["id"] == 1503109573
+              and repository.get("full_name") == "turrope13/DALVETER-test-builds"
+              and repository.get("private") is False
+              and event.get("ref") == sys.argv[2]
+              and event.get("before") == "0" * 40
+              and event.get("after") == sys.argv[3]
+              and event.get("created") is True
+              and event.get("deleted") is False
+              and event.get("forced") is False
+          ):
+              raise SystemExit("gear6_provenance=REJECTED")
+          PROVENANCE
+          w=$(mktemp -d /tmp/dalveter-gear6.XXXXXXXX)
+          chmod 755 "$w"
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" \
+            -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$CONTROLLER_SHA" >"$w/controller-fetch.log" 2>&1
+          [[ "$(git --git-dir="$w/controller.git" rev-parse --verify FETCH_HEAD)" == "$CONTROLLER_SHA" ]]
+          for script in run_gear6.sh verify_gear6.py gear6-manifest.json gear6.init.gradle lint_warm_bridge.py test_gear6_offline_gate.sh; do
+            git --git-dir="$w/controller.git" cat-file blob "$CONTROLLER_SHA:scripts/qa/$script" >"$w/$script"
+          done
+          cd "$w"
+          sha256sum --check --status <<'PINNED'
+          d5905dded15d990821c55bb11fff7f0930c1d2630f86a86d02f3a8b12364f36b  run_gear6.sh
+          f62847149a77d7c8b020a512cb612f1a195651560ec3590ceb0ccd982f45d6f2  verify_gear6.py
+          794c1f84fe3074598ab74ea52ffd393fa326e2552f3106034032d967f97acf11  gear6-manifest.json
+          f6c942bf3c857a60b2263774af6925f108e6a8fd2b600f85aaf3dd32fe4c94ab  gear6.init.gradle
+          b213dc98936f560b801358b7ce58d9001a109547229bebb5deda580c25a29770  lint_warm_bridge.py
+          41414fe170228332c236216406ef48b3fb6d5b54c6df406830044370b5e83c81  test_gear6_offline_gate.sh
+          PINNED
+          chmod 644 gear6.init.gradle lint_warm_bridge.py
+          # Exercise the exact inner shell gate before the controller provisions or starts Gradle.
+          env -i PATH=/usr/bin:/usr/sbin:/bin LC_ALL=C /bin/bash "$w/test_gear6_offline_gate.sh" "$w/run_gear6.sh"
+          # Never pass workflow-token, credential-helper, signing, or remote artifact variables.
+          env -i PATH=/usr/bin:/usr/sbin:/bin "JAVA_HOME_17_X64=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" /bin/bash "$w/run_gear6.sh"

@@ -1,0 +1,18 @@
+{
+  "ru.dikora.app.data.backup.BackupGearMergeSafetyTest": [
+    "f8377901cd6c2d8e1ab2d29d068cdfe9818fd197",
+    [
+      "mergeKeepsARealLocalWriteAtItsAuthoritativeRead",
+      "mergeReceiptsCountOnlyNewItemsAndKitsAndCountZeroOnReplay"
+    ]
+  ],
+  "ru.dikora.app.data.backup.BackupGearWriteReceiptTest": [
+    "de9087665d65e20790a12989cb9ef1bf2b98b8f6",
+    [
+      "rejectedGearSnapshotIsNotAReportedRollbackSuccessOrCountedAsRestored",
+      "unconfirmedGearCommitIsNotCountedEvenWhenNoExceptionEscapesStorage",
+      "confirmedGearWriteKeepsTheExistingSuccessCounts",
+      "fractionalIncomingQuantityCannotReplaceValidLocalGear"
+    ]
+  ]
+}
