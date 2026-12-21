@@ -1,0 +1,57 @@
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+import org.gradle.api.tasks.testing.Test
+
+def mode = System.getenv('DV_LINT_MODE')
+if (!(mode in ['warm','runtime'])) throw new GradleException('DALVETER lint mode rejected')
+def lint = ':app:lintDebug'
+def analyze = ':app:lintAnalyzeDebug'
+def report = ':app:lintReportDebug'
+
+gradle.settingsEvaluated { settings ->
+    def m = 'https://maven-central.storage-download.googleapis.com/maven2'
+    def g = ['https://dl.google.com/dl/android/maven2', 'https://maven.google.com']
+    def urls = { rs ->
+        rs.findAll { it instanceof MavenArtifactRepository }.collect {
+            it.url.toString().replaceAll('/+$', '')
+        }
+    }
+    def a = urls(settings.pluginManagement.repositories)
+    def b = urls(settings.dependencyResolutionManagement.repositories)
+    if (!(a.contains(m) && b.contains(m) && g.any{a.contains(it)} && g.any{b.contains(it)})) {
+        throw new GradleException('DALVETER repository configuration rejected')
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    def p = gradle.startParameter
+    def tasks = graph.allTasks
+    def paths = tasks*.path
+    if (p.taskNames != [lint] || p.excludedTaskNames || p.continueOnFailure ||
+        !(paths.containsAll([lint, analyze, report])) ||
+        tasks.any { t ->
+            t.project.path != ':app' || t instanceof Test ||
+            t.name ==~ /(?i)(lintFix.*|lintVital.*|updateLintBaseline.*|connected.*|install.*|test.*|assemble.*)/
+        }) {
+        throw new GradleException('DALVETER Lint graph rejected')
+    }
+    if (mode == 'warm') {
+        if (!p.dryRun || p.offline) throw new GradleException('DALVETER warm mode rejected')
+        // Resolve the real graph's input collections, including AGP's nested
+        // Lint tool classpath. Asking for File objects is not task execution.
+        tasks.each { t -> t.inputs.files.files }
+        println('DV_LINT_INPUT_RESOLUTION_READY')
+    } else if (p.dryRun || !p.offline) {
+        throw new GradleException('DALVETER offline mode rejected')
+    }
+}
+gradle.taskGraph.beforeTask { t ->
+    if (mode != 'runtime') return
+    if (t.path == report) println('DV_LINT_REPORT_BEGIN')
+    if (t.path == lint) println('DV_LINT_FINAL_BEGIN')
+}
+gradle.taskGraph.afterTask { t, state ->
+    if (mode != 'runtime' || !state.executed || state.skipped || state.noSource ||
+        state.upToDate || (!state.didWork && state.failure == null)) return
+    if (t.path == analyze && state.failure == null) println('DV_LINT_ANALYZE_OK')
+    if (t.path == report && state.failure == null) println('DV_LINT_REPORT_OK')
+    if (t.path == lint) println(state.failure == null ? 'DV_LINT_FINAL_OK' : 'DV_LINT_FINAL_FAILED')
+}

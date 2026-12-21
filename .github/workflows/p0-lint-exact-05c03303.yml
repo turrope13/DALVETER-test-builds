@@ -1,0 +1,344 @@
+# Detached runtime controller; root owns any independently reviewed one-use activation.
+name: DALVETER exact offline Android Lint
+on:
+  push:
+    branches: [p0-lint-exact-05c03303-20261221-a]
+permissions: {}
+concurrency:
+  group: dalveter-lint-05c03303-single
+  cancel-in-progress: false
+jobs:
+  lint:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'turrope13/DALVETER-test-builds' &&
+      github.repository_id == '1503109573' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-a' &&
+      github.event.ref == 'refs/heads/p0-lint-exact-05c03303-20261221-a' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - name: Check the fixed public tree, package absence and Java and Android tools
+        id: prepare
+        shell: bash
+        run: |
+          set -euo pipefail
+          w=$(mktemp -d /tmp/dalveter-lint.XXXXXXXX)
+          python3 -I -c 'import time;print(time.monotonic())' >"$w/job.start"
+          umask 022
+          chmod 755 "$w"
+          echo "P0=$w" >> "$GITHUB_ENV"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init -q --bare "$w/controller.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 90s git --git-dir="$w/controller.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER-test-builds.git "$GITHUB_SHA"
+          [[ "$(git --git-dir="$w/controller.git" rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
+          for name in lint_controller.py lint-graph.init.gradle verify_lint_receipt.py; do
+            git --git-dir="$w/controller.git" cat-file blob "$GITHUB_SHA:scripts/qa/$name" >"$w/$name"
+          done
+          cat >"$w/pin-lint" <<'DALVETER_PINS'
+          #!/bin/bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          sha256sum --check --status <<'PINNED'
+          1ae21967cec560e0240643c43398bcdf93d5f1623dd8f6150cd4ce3900cc57fb  lint_controller.py
+          3343a376c157d830efab348ded695ed1aa7eae53cd4ad5544d41e4509d7e8ea3  lint-graph.init.gradle
+          79c16d7bb7f6a9fd72e650ff2bfce8948aac56bd16290b7ea1b69841f59a8c11  verify_lint_receipt.py
+          PINNED
+          DALVETER_PINS
+          chmod 755 "$w/pin-lint"
+          "$w/pin-lint"
+          python3 -I "$w/verify_lint_receipt.py" selftest
+          cat >"$w/integrity" <<'SH'
+          #!/bin/bash
+          set -uo pipefail
+          phase=$1
+          case "$phase" in before|pre-offline|after) ;; *) exit 2 ;; esac
+          w=$(dirname "$0")
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
+          tree=d68270d317d5017e9fe4df666e783313a97fa1cd
+          head_ok=UNAVAILABLE
+          tree_ok=UNAVAILABLE
+          tracked_ok=UNAVAILABLE
+          if id lintjvm >/dev/null 2>&1 && [[ -d "$w/src" && -d "$w/meta.git" ]]; then
+            g=(sudo /usr/bin/setpriv --reuid=lintjvm --regid=lintjvm --init-groups --no-new-privs /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/lintjvm GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 /usr/bin/git --no-optional-locks --git-dir="$w/meta.git" --work-tree="$w/src" -c safe.directory="$w/src" -c core.fsmonitor=false -c core.hooksPath=/dev/null)
+            if actual=$("${g[@]}" rev-parse --verify HEAD 2>/dev/null); then
+              if [[ "$actual" == "$sha" ]]; then head_ok=YES; else head_ok=NO; fi
+            fi
+            if actual=$("${g[@]}" rev-parse --verify 'HEAD^{tree}' 2>/dev/null); then
+              if [[ "$actual" == "$tree" ]]; then tree_ok=YES; else tree_ok=NO; fi
+            fi
+            if [[ -e "$w/src/local.properties" || -L "$w/src/local.properties" ]]; then
+              tracked_ok=NO
+            elif actual=$("${g[@]}" status --porcelain=v1 --untracked-files=all 2>/dev/null); then
+              if [[ -z "$actual" ]]; then tracked_ok=YES; else tracked_ok=NO; fi
+            fi
+          fi
+          echo "integrity_phase=$phase head_exact=$head_ok tree_exact=$tree_ok tracked_clean=$tracked_ok"
+          if [[ "$head_ok" == YES && "$tree_ok" == YES ]]; then echo "source=$sha tree=$tree"; fi
+          packages=UNAVAILABLE
+          if result=$(sudo /usr/bin/python3 -I - "$w" /home/lintjvm 2>/dev/null <<'PY'
+          import os, sys
+          def fail(err):
+              raise err
+          count=0
+          for root in sys.argv[1:]:
+              if not os.path.exists(root):
+                  raise SystemExit(2)
+              if os.path.islink(root) or not os.path.isdir(root):
+                  raise SystemExit(2)
+              for _, dirs, files in os.walk(root, onerror=fail, followlinks=False):
+                  count+=sum(x.lower().endswith((".apk",".aab")) for x in files+dirs)
+          print(count)
+          PY
+          ); then
+            if [[ "$result" =~ ^[0-9]+$ ]]; then packages=$result; fi
+          fi
+          echo "integrity_phase=$phase apk_aab_count=$packages scope=isolated_work_and_gradle_home"
+          [[ "$head_ok" == YES && "$tree_ok" == YES && "$tracked_ok" == YES && "$packages" == 0 ]]
+          SH
+          chmod 755 "$w/integrity"
+          sudo useradd -m -s /usr/sbin/nologin lintjvm
+          sudo chmod 700 /home/lintjvm
+          [[ "$(sudo stat -c %d /home/lintjvm)" == "$(stat -c %d /home)" ]]
+          sudo test ! -e /home/lintjvm/gradle
+          for f in lint.warm lint.runtime; do install -m 600 /dev/null "$w/$f.log"; done
+          sha=05c0330391ef45344b68a03723e17f6c64519d4b
+          mkdir "$w/src"
+          git init -q --bare "$w/meta.git"
+          env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 timeout 180s git --git-dir="$w/meta.git" -c credential.helper= -c http.followRedirects=false fetch -q --no-tags --depth=1 https://github.com/turrope13/DALVETER.git "$sha"
+          git --git-dir="$w/meta.git" --work-tree="$w/src" -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          chmod -R a-w,go+rX "$w/meta.git"
+          sudo chown -hR lintjvm:lintjvm "$w/src"
+          "$w/integrity" before
+          touch "$w/integrity-before-ok"
+          [[ "$(git --git-dir="$w/meta.git" rev-parse HEAD:gradle/verify-no-packaging.init.gradle)" == '2f142da706b7b0564e3fdc180b80f0a82896203b' ]]
+          python3 -I "$w/lint_controller.py" budget "$w" >/dev/null
+          test ! -e "$w/src/app/build/reports/lint-results-debug.xml"
+          test -x "$JAVA_HOME_17_X64/bin/javac"
+          "$JAVA_HOME_17_X64/bin/javac" -version | grep -E '^javac 17([.]|$)'
+          test -s "$ANDROID_HOME/platforms/android-35/android.jar"
+          command -v unshare >/dev/null
+          command -v ip >/dev/null
+          command -v curl >/dev/null
+          test -x "$ANDROID_HOME/build-tools/34.0.0/aapt2"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" version
+          echo "sdk=35 build-tools=34.0.0 gradle=8.9 agp=8.7.3"
+      - name: Verify the official Gradle 8.9 archive
+        id: inputs
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          python3 - <<'PY'
+          import urllib.request as u, urllib.parse as p, time
+          class Guard(u.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  t=p.urlsplit(newurl)
+                  if t.scheme!="https" or t.hostname!="release-assets.githubusercontent.com" or t.port not in (443,None) or t.username or t.password:
+                      raise RuntimeError("unapproved_gradle_redirect")
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          url="https://github.com/gradle/gradle-distributions/releases/download/v8.9.0/gradle-8.9-bin.zip"
+          try:
+              with u.build_opener(u.ProxyHandler({}),Guard()).open(url,timeout=60) as r,open("gradle.zip","xb") as f:
+                  limit=160*1024*1024
+                  deadline=time.monotonic()+120
+                  if r.status != 200: raise RuntimeError("gradle_http")
+                  written=0
+                  while True:
+                      buf=r.read(1024*1024)
+                      if not buf: break
+                      written+=len(buf)
+                      if written>limit or time.monotonic()>deadline: raise RuntimeError("gradle_download_bound")
+                      f.write(buf)
+          except Exception:
+              raise SystemExit("gradle_distribution_download_failed")
+          PY
+          echo 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab  gradle.zip' | sha256sum -c
+          unzip -q gradle.zip
+          # The validated archive is the authority for the extracted distribution.
+          (cd gradle-8.9 && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > gradle-files.lock
+          chmod -R a-w gradle-8.9
+      - name: Limit the dependency bootstrap to official HTTPS repositories
+        id: network
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$P0"
+          # Bootstrap runs as a dedicated uid with no inherited cloud/Actions credentials.
+          # The UID can use only the single TCP proxy loopback port.
+          uid=$(id -u lintjvm)
+          cat > proxy.py <<'PY'
+          import select,socket,socketserver,threading
+          ok={"dl.google.com","maven.google.com","repo.maven.apache.org","plugins.gradle.org","plugins-artifacts.gradle.org","maven-central.storage-download.googleapis.com"}
+          reported=set()
+          report_lock=threading.Lock()
+          class H(socketserver.StreamRequestHandler):
+              rbufsize=0
+              def handle(self):
+                  req=self.rfile.readline(512).split()
+                  if len(req)!=3 or req[0]!=b"CONNECT": return
+                  host,sep,port=req[1].decode("ascii").partition(":")
+                  if host not in ok or port!="443" or not sep: return
+                  for i in range(32):
+                      if self.rfile.readline(8192)==b"\r\n": break
+                  else: return
+                  with socket.create_connection((host,443),20) as up:
+                      up.settimeout(None)
+                      with report_lock:
+                          if host not in reported:
+                              print("repository_route="+host,flush=True)
+                              reported.add(host)
+                      self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                      sockets=[self.connection,up]
+                      while True:
+                          ready,_,_=select.select(sockets,[],[],120)
+                          if not ready: return
+                          for s in ready:
+                              data=s.recv(65536)
+                              if not data: return
+                              (up if s is self.connection else self.connection).sendall(data)
+          class Server(socketserver.ThreadingTCPServer):
+              daemon_threads=True
+              def handle_error(self,*args): pass
+          with Server(("127.0.0.1",0),H) as server:
+              with open("port","x") as f: print(server.server_address[1],file=f)
+              server.serve_forever()
+          PY
+          python3 proxy.py >"$P0/repository-routes.log" 2>/dev/null &
+          for _ in {1..50}; do test -s port && break; sleep .1; done
+          test -s port
+          port=$(cat port)
+          [[ "$port" =~ ^[0-9]+$ && "$port" -ge 1024 && "$port" -le 65535 ]]
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -o lo -d 127.0.0.1/32 -p tcp --dport "$port" -j ACCEPT
+          sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+          cat > runlint <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          mode=$1
+          [[ $# == 1 && ( "$mode" == warm || "$mode" == runtime ) ]]
+          root=$(dirname "$0")
+          cd "$root/src"
+          args=(--no-daemon --no-build-cache --no-configuration-cache --no-parallel --max-workers=1 --console=plain -Pkotlin.compiler.execution.strategy=in-process -PdalveterNativeAi=false -Pandroid.builder.sdkDownload=false -I gradle/verify-no-packaging.init.gradle -I ../lint-graph.init.gradle :app:lintDebug)
+          shared=(/usr/bin/setpriv --reuid=lintjvm --regid=lintjvm --init-groups --no-new-privs /usr/bin/env -i "PATH=$JAVA_HOME_17_X64/bin:/usr/bin:/bin" HOME=/home/lintjvm "JAVA_HOME=$JAVA_HOME_17_X64" "ANDROID_HOME=$ANDROID_HOME" "ANDROID_SDK_ROOT=$ANDROID_HOME" GRADLE_USER_HOME=/home/lintjvm/gradle DALVETER_CI_MAVEN_MIRROR=1 "DV_LINT_MODE=$mode" LC_ALL=C.UTF-8)
+          limit=$(python3 -I "$root/lint_controller.py" budget "$root")
+          [[ "$limit" =~ ^[0-9]+$ && "$limit" -ge 240 && "$limit" -le 3030 ]]
+          set -o noclobber
+          if [[ "$mode" == warm ]]; then
+              args+=(--dry-run)
+              p=$(cat "$root/port")
+              printf '%s\n' "${args[@]}" >"$root/warm.argv"
+              python3 -I "$root/lint_controller.py" check-warm "$root"
+              sudo timeout --kill-after=5s "${limit}s" /bin/sh -ec 'umask 022; exec "$@"' sh "${shared[@]}" "$root/gradle-8.9/bin/gradle" \
+                "-Dhttps.proxyHost=127.0.0.1" "-Dhttps.proxyPort=$p" "-Dhttp.proxyHost=127.0.0.1" "-Dhttp.proxyPort=$p" "${args[@]}"
+          else
+              args=(--offline "${args[@]}")
+              printf '%s\n' "${args[@]}" >"$root/runtime.argv"
+              python3 -I "$root/lint_controller.py" check-runtime "$root"
+              # The fresh netns has only loopback; a separate PID scope cleanup kills
+              # workers if the Gradle client exits. It cannot reach the warm proxy.
+              sudo timeout --kill-after=5s "${limit}s" unshare --net --pid --fork --kill-child=KILL -- sh -ec '
+                [ "$(ip -o link show | wc -l)" -eq 1 ]
+                [ -z "$(ip route show)" ] && [ -z "$(ip -6 route show)" ]
+                ip link set lo up
+                umask 022
+                exec "$@"
+              ' sh "${shared[@]}" "$root/gradle-8.9/bin/gradle" "${args[@]}"
+          fi
+          SH
+          chmod 755 runlint
+      - name: Warm official inputs from the checked dry-run Lint graph
+        id: graph
+        timeout-minutes: 19
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/pin-lint"
+          "$P0/runlint" warm >"$P0/lint.warm.log" 2>&1 || { echo 'lint_graph=BLOCKED'; exit 2; }
+          [[ "$(grep -Fxc 'DV_LINT_INPUT_RESOLUTION_READY' "$P0/lint.warm.log")" == 1 ]]
+          test ! -e "$P0/src/app/build/reports/lint-results-debug.xml"
+          echo 'lint_graph=READY analysis_execution=NOT_RUN'
+      - name: Verify clean pinned source and inputs after warmup
+        id: prelint
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$P0/pin-lint"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
+          "$P0/integrity" pre-offline
+          python3 -I "$P0/lint_controller.py" budget "$P0" >/dev/null
+      - name: Arm and execute exactly one real offline debug Lint
+        id: runtime
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          INPUTS: ${{ steps.inputs.outcome }}
+          NETWORK: ${{ steps.network.outcome }}
+          LINT_GRAPH: ${{ steps.graph.outcome }}
+          PRE_LINT: ${{ steps.prelint.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          "$P0/pin-lint"
+          export SOURCE_SHA SOURCE_TREE
+          SOURCE_SHA=$(git --git-dir="$P0/meta.git" rev-parse --verify HEAD)
+          SOURCE_TREE=$(git --git-dir="$P0/meta.git" rev-parse --verify 'HEAD^{tree}')
+          [[ "$PRE_LINT" == success && -f "$P0/integrity-before-ok" ]]
+          export BEFORE_INTEGRITY=YES PRE_LINT_INTEGRITY=YES
+          python3 -I "$P0/verify_lint_receipt.py" arm "$P0"
+          rc=0
+          "$P0/runlint" runtime >"$P0/lint.runtime.log" 2>&1 || rc=$?
+          set -o noclobber
+          printf '%s\n' "$rc" >"$P0/lint.exit"
+          case "$rc" in 0|1) exit "$rc" ;; *) echo 'lint_runtime=BLOCKED_PROCESS_EXIT'; exit 2 ;; esac
+      - name: Stop runner-owned test user and verify final source and package integrity
+        id: post
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -euo pipefail
+          [[ -n "${P0:-}" && -x "$P0/integrity" ]]
+          uid=$(id -u lintjvm)
+          if sudo pgrep -u "$uid" >/dev/null; then sudo pkill -KILL -u "$uid" || [[ $? == 1 ]]; fi
+          for _ in {1..20}; do if ! sudo pgrep -u "$uid" >/dev/null; then break; fi; sleep .1; done
+          if sudo pgrep -u "$uid" >/dev/null; then echo 'lint_runtime=BLOCKED_PROCESS_REMAINS'; exit 2; else [[ $? == 1 ]]; fi
+          "$P0/integrity" after
+          "$P0/pin-lint"
+          (cd "$P0/gradle-8.9" && sha256sum --check --status "$P0/gradle-files.lock")
+          printf '%s  %s\n' 'd725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab' "$P0/gradle.zip" | sha256sum --check --status
+      - name: Emit only the sanitized Lint disposition and warning counts
+        id: verify
+        if: always() && !cancelled()
+        env:
+          PREP: ${{ steps.prepare.outcome }}
+          INPUTS: ${{ steps.inputs.outcome }}
+          NETWORK: ${{ steps.network.outcome }}
+          LINT_GRAPH: ${{ steps.graph.outcome }}
+          PRE_LINT: ${{ steps.prelint.outcome }}
+          LINT_STAGE: ${{ steps.runtime.outcome }}
+          POST: ${{ steps.post.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for gate in PREP INPUTS NETWORK LINT_GRAPH PRE_LINT POST; do
+            [[ "${!gate}" == success ]] || { echo "lint=BLOCKED gate=$gate"; exit 2; }
+          done
+          case "$LINT_STAGE" in success|failure) ;; *) echo 'lint=BLOCKED_RUNTIME_NOT_COMPLETE'; exit 2 ;; esac
+          "$P0/pin-lint"
+          python3 -I "$P0/lint_controller.py" attest "$P0"
+          export SOURCE_SHA SOURCE_TREE
+          SOURCE_SHA=$(git --git-dir="$P0/meta.git" rev-parse --verify HEAD)
+          SOURCE_TREE=$(git --git-dir="$P0/meta.git" rev-parse --verify 'HEAD^{tree}')
+          export BEFORE_INTEGRITY=YES PRE_LINT_INTEGRITY=YES POST_LINT_INTEGRITY=YES
+          python3 -I "$P0/verify_lint_receipt.py" verify "$P0"
